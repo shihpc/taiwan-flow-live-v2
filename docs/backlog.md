@@ -7,12 +7,15 @@
 - **baseline 法人欄位首班暫定值**（2026-11-18 調查）：台北 20:06 首班的法人欄位常為暫定值（87 對早晚版有 58 對不同），晚班會自行更正。選項：維持現狀／畫面標示暫定／延後首班。
 
 ## 上線後尚未回查
-- us.json `date` 改眾數後，清晨美股班在混合日期期間的實跑（PR #20，2026-11-18）。
-- chain_daily 每班重抓最近 3 日：baseline 班 log 是否出現「近日重抓 3 天」、`series.json` 有無因此變動（PR #21）。
-- `reconcile.yml` 第一次排程結果（PR #21）。
 - aetf 群益補位三項未驗證（fundId 504、端點欄位、T+1 語意），細節見 `docs/handoff-archive.md`。現況未查證。
 
+（2026-11-29 已回查並結案：us.json `date` 眾數口徑——11-27 清晨三版在 1/24、5/24 列到新日時 `date` 停在舊日、18/24 時才推進；
+chain_daily 近日重抓——baseline run 46073586330 的 log 有「近日重抓 3 天…內容有變 0 天」並由 `noop_guard` 判定不 commit；
+`reconcile.yml`——7 次排程全綠，run 45944994887 的 log 逐日列出「相符」。）
+
 ## 待處理
+- `reconcile.yml` 觀察到兩點（2026-11-29）：①GitHub cron 延遲 5–7 小時，實際在台北 12:00–15:00 才跑，超過設計假設的 4 小時 23 分，目標日因此算成當日而非前一日（對帳的仍是序列最近 3 個交易日，結果不受影響；週六那班會因目標日是週末而整班不對帳，週五要等下週二那班補對）②2026-11-24 的市場總額差 +0.978%，貼近 1% 門檻（先前 30 日實測最大 0.32%），再出現就要重看門檻或口徑差。
+- 美國假日隔天早場彙總被誤標：2026-11-27 am 場 `us_gate` 預期 11-26（感恩節休市）、白等 60 分並標 `fresh=false`。已知限制的首次實例（處置在 postmkt `build_summary.py` 與本 repo `lastExpectedUsTradingDate` 兩處同步）。
 - `worker/src/index.js` 有三處註解寫細節「見 CLAUDE.md」（約 :1241 撞點比對、:4548 管理端點路由表、:4663 休市角色表），那些內容已移到 `docs/handoff-archive.md`。改註解會觸發 Worker 部署，下次動 Worker 時順手改。
 - `claude-harness/docs/schedule-map.md` 尚未補 `reconcile.yml` 與 chain_daily 重抓。現況未查證。
 - `GH_DISPATCH_TOKEN` 實際涵蓋哪些 repo 未直接驗證（文件記五個）。
