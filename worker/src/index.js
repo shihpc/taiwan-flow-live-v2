@@ -2075,6 +2075,8 @@ export async function runHealthCheck(env, tp, slot, fetchFn = fetch, opts = {}) 
 // ---- 第九期：離線提醒（盤中事件偵測 → webhook 外送；頁面關著也能收到）----
 // 誠實前提：只推「有依據」的保守事件集，訊號擴充等 8 月 7b 回測結果。
 //   ①加權指數 5 分變動 ≥ 門檻（預設 40 點）——大盤大幅波動，門檻 KV 可調（alerts:cfg）
+//     **2026-12-09 起預設關閉**（使用者裁定改為③；cfg.idx5_on=true 可恢復）
+//   ③加權指數穿越技術分析點位（支撐／壓力帶的上下緣；上漲下跌一併）——見下方「事件③」
 //   ②晨報「連湧」次產業（morning.json signals.cont_subs，已驗證多日連湧訊號打底）
 //     近30分佔比 − 全日佔比 ≥ 門檻（預設 3pp）——已在湧清單上的次產業盤中再度放量
 // 排程：併入既有每分鐘 frame 班（cron 上限 3 條已滿，不新增 cron），storeFrame 成功後跑，
@@ -2093,7 +2095,9 @@ export async function runHealthCheck(env, tp, slot, fetchFn = fetch, opts = {}) 
 
 const ALERTS_LOG_KEY = "alerts:log";
 const ALERTS_CFG_KEY = "alerts:cfg";
-const ALERTS_DEFAULT_CFG = { idx5: 40, subpp: 3 };
+// idx5_on：事件①（5 分急漲急跌）開關，2026-12-09 起預設關（使用者裁定改為事件③點位穿越）；要恢復＝KV alerts:cfg 加 "idx5_on":true。
+// lv_on：事件③開關，預設開。
+const ALERTS_DEFAULT_CFG = { idx5: 40, subpp: 3, idx5_on: false, lv_on: true };
 const ALERTS_DEDUP_MIN = 30;
 
 // 事件①：加權指數 5 分變動（純函式；series = [{t,amt,idx,chg}...]，hm = 當前分鐘）
@@ -2114,6 +2118,67 @@ export function detectIdxEvent(series, hm, cfg) {
   const up = diff > 0;
   return [{ id: up ? "idx5-up" : "idx5-dn",
     msg: `加權指數 5 分${up ? "急漲" : "急跌"} ${Math.abs(diff)} 點（${ref.t} ${ref.idx} → ${nowP.t} ${nowP.idx}）` }];
+}
+// ---- 事件③：加權指數穿越技術分析點位（2026-12-09；規格 docs/level-alerts.md）----
+// 點位來源＝postmkt 每晚產出的 data/tech/taiex.json（契約正本 postmkt docs/tech-levels.md §7；與該站技術分析 tab 同一套算法）。
+// 使用者裁定：只通知「帶的上下緣」、上漲下跌一併、同一個邊同一方向當日一次；訊息只寫事實，不加註未回測標示（沿用該 tab 裁定）。
+export const LEVELS_URL = `${POSTMKT_BASE}/data/tech/taiex.json`;
+const LV_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const LV_MAX_ZONES = 80;
+const LV_SIDE = { S: "支撐", R: "壓力", A: "前收所在" };
+const lvFmt = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
+// JSON → {date, close, zones}；形狀不合回 null（呼叫端視為點位檔不可用）。zones 逐筆驗數值，壞的那筆丟掉。
+export function parseLevels(j) {
+  if (!j || typeof j !== "object" || j.schema !== 1 || j.symbol !== "TAIEX") return null;
+  if (typeof j.date !== "string" || !LV_DATE_RE.test(j.date)) return null;
+  if (!Number.isFinite(j.close) || !(j.close > 0) || !Array.isArray(j.zones)) return null;
+  const zones = [];
+  for (const z of j.zones.slice(0, LV_MAX_ZONES)) {
+    if (!z || !Number.isFinite(z.lo) || !Number.isFinite(z.hi) || !(z.lo > 0) || !(z.hi >= z.lo)) continue;
+    const names = Array.isArray(z.kind_names) ? z.kind_names.filter((x) => typeof x === "string").slice(0, 12) : [];
+    zones.push({ side: LV_SIDE[z.side] ? z.side : "A", lo: z.lo, hi: z.hi,
+      kinds: Number.isInteger(z.kinds) && z.kinds > 0 ? z.kinds : names.length, names });
+  }
+  return zones.length ? { date: j.date, close: j.close, zones } : null;
+}
+// 前一交易日（跳過週末與行事曆休市日；cal＝null 只排週末，fail-open）
+export function prevTradingDayISO(dateISO, cal) {
+  const t = new Date(`${dateISO}T00:00:00Z`);
+  for (let i = 0; i < 30; i++) {
+    t.setUTCDate(t.getUTCDate() - 1);
+    const wd = t.getUTCDay(), iso = t.toISOString().slice(0, 10);
+    if (wd !== 0 && wd !== 6 && !holidayClosed(iso, cal)) return iso;
+  }
+  return null;
+}
+// 點位檔的資料日必須恰為今日的前一交易日（昨日收盤算出的帶，今日盤中使用）；否則視為過期、不判。
+export function levelsFresh(lv, today, cal) {
+  return !!lv && lv.date === prevTradingDayISO(today, cal);
+}
+// 純函式：series＝[{t,idx}...]、hm＝當前分鐘、lv＝parseLevels 結果。
+// 參考點＝本分鐘之前最後一個有指數的點；當日第一點則以點位檔的前收為參考（開盤跳空越過也算穿越）。
+// 向下穿越＝參考點 ≥ 邊 且 現值 < 邊；向上穿越＝參考點 ≤ 邊 且 現值 > 邊。每個帶看下緣與上緣（單一價位只有一個邊）。
+export function detectLevelEvents(series, hm, lv) {
+  const arr = series || [];
+  if (!arr.length || !lv) return [];
+  const nowP = arr[arr.length - 1];
+  if (!nowP || nowP.t !== hm || !Number.isFinite(nowP.idx)) return [];   // 最新點不是本分鐘 → 不判
+  let ref = null;
+  for (let i = arr.length - 2; i >= 0 && !ref; i--) if (arr[i] && Number.isFinite(arr[i].idx)) ref = arr[i];
+  const refIdx = ref ? ref.idx : lv.close, refTxt = ref ? `${ref.t} ${ref.idx}` : `前收 ${lv.close}`;
+  const out = [];
+  for (const z of lv.zones) {
+    const single = z.lo === z.hi;
+    for (const [edge, nm] of single ? [[z.lo, ""]] : [[z.lo, "下緣"], [z.hi, "上緣"]]) {
+      const dn = refIdx >= edge && nowP.idx < edge, up = refIdx <= edge && nowP.idx > edge;
+      if (!dn && !up) continue;
+      const how = `${z.kinds} 種方法${z.kinds === 1 && z.names[0] ? `：${z.names[0]}` : ""}`;
+      const where = single ? `${LV_SIDE[z.side]}價位` : `${LV_SIDE[z.side]}帶 ${lvFmt(z.lo)}–${lvFmt(z.hi)} ${nm}`;
+      out.push({ id: `lv:${lv.date}:${dn ? "dn" : "up"}:${edge}`, once: true,
+        msg: `加權指數向${dn ? "下" : "上"}穿越 ${lvFmt(edge)}（${where}，${how}）：${refTxt} → ${nowP.t} ${nowP.idx}` });
+    }
+  }
+  return out;
 }
 // 事件②：連湧次產業近30分佔比 − 全日佔比 ≥ subpp（純函式）
 // cur/old = frame 物件 {code:[累計額,價], _ts, _stale?}；cl = classify map；surge = 連湧清單
@@ -3388,7 +3453,7 @@ export async function handleLineWebhook(env, body) {
 // I/O 協調器：每分鐘 frame 班 storeFrame 成功後呼叫（scheduled 端已 catch，不影響主體）
 export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
   const wallMin = tp.hour * 60 + tp.minute;
-  if (wallMin < 9 * 60 + 6 || wallMin > 13 * 60 + 31) return { skipped: true };   // 開盤滿 5 分後才有窗
+  if (wallMin < 9 * 60 || wallMin > 13 * 60 + 31) return { skipped: true };   // 事件③自開盤第一點起判；事件①②各自需要的窗由其內部條件把關
   const d = tp.date;
   const hm = `${String(tp.hour).padStart(2, "0")}:${String(tp.minute).padStart(2, "0")}`;
   const [cfgKV, series] = await Promise.all([
@@ -3396,7 +3461,23 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
     env.FLOW_KV.get(`series:${d}`, "json"),
   ]);
   const cfg = { ...ALERTS_DEFAULT_CFG, ...(cfgKV || {}) };
-  let events = detectIdxEvent(series, hm, cfg);
+  let events = cfg.idx5_on ? detectIdxEvent(series, hm, cfg) : [];
+  // 事件③：點位檔（raw main，邊緣快取 10 分）→ 新鮮才判。過期（資料日不是前一交易日）當日提示一次；
+  // 讀取失敗只在 09:05、10:05 兩個取樣點提示（避免單次網路抖動誤報），其餘分鐘靜默略過。
+  if (cfg.lv_on) {
+    let lvNote = null;
+    try {
+      const lv = parseLevels(await fetchJSON(LEVELS_URL, 600));
+      const { cal } = await holidayCalCached();
+      if (!lv) throw new Error("levels shape");
+      if (levelsFresh(lv, d, cal)) events = events.concat(detectLevelEvents(series, hm, lv));
+      else lvNote = `資料日 ${lv.date}，應為前一交易日`;
+    } catch (e) {
+      console.log("alerts levels:", e && e.name);
+      if (tp.minute === 5 && (tp.hour === 9 || tp.hour === 10)) lvNote = "讀取失敗或格式不符";
+    }
+    if (lvNote) events.push({ id: `lv-stale:${d}`, once: true, msg: `技術點位檔未就緒（${lvNote}），今日點位穿越提醒可能不會送出` });
+  }
   // 事件②：連湧清單非空且已過 09:35（湊得出 30 分窗）才讀 frame（省 KV get）
   let surge = [];
   try {
@@ -3422,7 +3503,10 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
   // 有候選才讀 log（去重）；有新事件才寫（KV write 精打細算）
   const logObj = (await env.FLOW_KV.get(ALERTS_LOG_KEY, "json")) || { ev: [] };
   const nowMs = Date.now();
-  const fresh = dedupAlerts(events, logObj.ev, nowMs);
+  // once 事件（點位穿越、點位檔未就緒）：id 已含日期與邊，log 內出現過就不再送（當日一次）；其餘沿用 30 分去重
+  const seen = new Set((logObj.ev || []).map((e) => e.id));
+  const fresh = dedupAlerts(events.filter((e) => !e.once), logObj.ev, nowMs)
+    .concat(events.filter((e) => e.once && !seen.has(e.id)));
   if (!fresh.length) return { events: 0, deduped: events.length };
   let sent = false;
   try {

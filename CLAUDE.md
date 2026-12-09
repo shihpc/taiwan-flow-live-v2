@@ -94,7 +94,11 @@
 
 入口 `export function dispatchRoleForCron`（以 `event.cron` 精確比對）→ `export function scheduledRole`（fallthrough＝`frame`）。`wrangler.toml` crons 共 **23 條**（條數斷言在 `test/routing.mjs`）。**新增 cron 必須被精確攔截**（漏攔會落到 `frame`，多寫一格並多打 FinMind），並先逐分鐘展開確認同分撞點。
 
-- `frame`：台北 09:00–13:59 每分鐘存 KV frame＋`runAlerts`。
+- `frame`：台北 09:00–13:59 每分鐘存 KV frame＋`runAlerts`（盤中 LINE 提醒）。
+  - **事件③加權指數穿越技術分析點位**（規格與裁定 `docs/level-alerts.md`）：讀 postmkt raw main `data/tech/taiex.json`（`export const LEVELS_URL`；
+    契約正本 postmkt `docs/tech-levels.md` §7），資料日須恰為前一交易日（`export function levelsFresh`）；每個帶看上下緣、上漲下跌一併
+    （`export function detectLevelEvents`），同邊同向當日一次。訊息只寫事實、不加註未回測標示（使用者裁定）。
+    事件①（5 分急漲急跌）預設關，KV `alerts:cfg` 的 `idx5_on` 可恢復；事件②不變。測試 `test/alerts.mjs`。
 - `news`：每日（含週末）06:07–22:07 每小時 :07 → `taiwan-stock-news/build-news.yml`。
 - `morning`：平日 06:47 → 本 repo `morning.yml`（`dispatchMorning`，`const MORNING_REPO`）。
 - `iching` → `taiwan-stock-iching/daily.yml`（`dispatchIching`；該 repo 無 GH cron 兜底；`export function ichingSlot` 分 am／trial／pm）：pm＝`ICHING_CRON` 台北 22:30／23:30 週一~五；am＝`ICHING_AM_CRON`（`"10 23 * * 2-6"`）台北 07:10 週二~六；trial＝`ICHING_TRIAL_CRON`（`"15,45 0 * * 3-7"`）台北 08:15／08:45 週二~六。告警 tag 三班分開（`iching-dispatch-err`／`iching-am-…`／`iching-trial-…`）。測試 `test/iching.mjs`。
