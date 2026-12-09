@@ -2123,6 +2123,11 @@ export function detectIdxEvent(series, hm, cfg) {
 // 點位來源＝postmkt 每晚產出的 data/tech/taiex.json（契約正本 postmkt docs/tech-levels.md §7；與該站技術分析 tab 同一套算法）。
 // 使用者裁定：只通知「帶的上下緣」、上漲下跌一併、同一個邊同一方向當日一次；訊息只寫事實，不加註未回測標示（沿用該 tab 裁定）。
 export const LEVELS_URL = `${POSTMKT_BASE}/data/tech/taiex.json`;
+const ALERT_TEXT_MAX = 4500;   // 單則文字上限（保守值；點位檔異常或開盤大幅跳空時避免整則送不出去）
+// isolate 內記住「今日最後一次成功讀到且新鮮」的點位檔：某一分鐘讀取失敗時沿用，避免剛好那一分鐘的穿越漏判。
+// 只在同一個台北日有效；isolate 重啟即失效（屆時回到「讀取失敗靜默略過」）。
+let levelsMemo = null;
+export function _resetLevelsMemo() { levelsMemo = null; }   // 測試用
 const LV_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LV_MAX_ZONES = 80;
 const LV_SIDE = { S: "支撐", R: "壓力", A: "前收所在" };
@@ -2135,8 +2140,8 @@ export function parseLevels(j) {
   const zones = [];
   for (const z of j.zones.slice(0, LV_MAX_ZONES)) {
     if (!z || !Number.isFinite(z.lo) || !Number.isFinite(z.hi) || !(z.lo > 0) || !(z.hi >= z.lo)) continue;
-    const names = Array.isArray(z.kind_names) ? z.kind_names.filter((x) => typeof x === "string").slice(0, 12) : [];
-    zones.push({ side: LV_SIDE[z.side] ? z.side : "A", lo: z.lo, hi: z.hi,
+    const names = Array.isArray(z.kind_names) ? z.kind_names.filter((x) => typeof x === "string").slice(0, 12).map((x) => x.slice(0, 20)) : [];
+    zones.push({ side: Object.hasOwn(LV_SIDE, z.side) ? z.side : "A", lo: z.lo, hi: z.hi,
       kinds: Number.isInteger(z.kinds) && z.kinds > 0 ? z.kinds : names.length, names });
   }
   return zones.length ? { date: j.date, close: j.close, zones } : null;
@@ -2166,15 +2171,18 @@ export function detectLevelEvents(series, hm, lv) {
   let ref = null;
   for (let i = arr.length - 2; i >= 0 && !ref; i--) if (arr[i] && Number.isFinite(arr[i].idx)) ref = arr[i];
   const refIdx = ref ? ref.idx : lv.close, refTxt = ref ? `${ref.t} ${ref.idx}` : `前收 ${lv.close}`;
-  const out = [];
+  const out = [], seen = new Set();   // 兩個帶共用同一個邊（四捨五入後同價）時只報一次
   for (const z of lv.zones) {
     const single = z.lo === z.hi;
     for (const [edge, nm] of single ? [[z.lo, ""]] : [[z.lo, "下緣"], [z.hi, "上緣"]]) {
       const dn = refIdx >= edge && nowP.idx < edge, up = refIdx <= edge && nowP.idx > edge;
       if (!dn && !up) continue;
+      const id = `lv:${lv.date}:${dn ? "dn" : "up"}:${edge}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
       const how = `${z.kinds} 種方法${z.kinds === 1 && z.names[0] ? `：${z.names[0]}` : ""}`;
       const where = single ? `${LV_SIDE[z.side]}價位` : `${LV_SIDE[z.side]}帶 ${lvFmt(z.lo)}–${lvFmt(z.hi)} ${nm}`;
-      out.push({ id: `lv:${lv.date}:${dn ? "dn" : "up"}:${edge}`, once: true,
+      out.push({ id, once: true,
         msg: `加權指數向${dn ? "下" : "上"}穿越 ${lvFmt(edge)}（${where}，${how}）：${refTxt} → ${nowP.t} ${nowP.idx}` });
     }
   }
@@ -3470,11 +3478,12 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
       const lv = parseLevels(await fetchJSON(LEVELS_URL, 600));
       const { cal } = await holidayCalCached();
       if (!lv) throw new Error("levels shape");
-      if (levelsFresh(lv, d, cal)) events = events.concat(detectLevelEvents(series, hm, lv));
+      if (levelsFresh(lv, d, cal)) { levelsMemo = { day: d, lv }; events = events.concat(detectLevelEvents(series, hm, lv)); }
       else lvNote = `資料日 ${lv.date}，應為前一交易日`;
     } catch (e) {
       console.log("alerts levels:", e && e.name);
-      if (tp.minute === 5 && (tp.hour === 9 || tp.hour === 10)) lvNote = "讀取失敗或格式不符";
+      if (levelsMemo && levelsMemo.day === d) events = events.concat(detectLevelEvents(series, hm, levelsMemo.lv));   // 沿用今日稍早成功的那份
+      else if (tp.minute === 5 && (tp.hour === 9 || tp.hour === 10)) lvNote = "讀取失敗或格式不符";
     }
     if (lvNote) events.push({ id: `lv-stale:${d}`, once: true, msg: `技術點位檔未就緒（${lvNote}），今日點位穿越提醒可能不會送出` });
   }
@@ -3510,7 +3519,7 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
   if (!fresh.length) return { events: 0, deduped: events.length };
   let sent = false;
   try {
-    const r = await sendAlert(env, fresh.map((e) => `[台股提醒 ${hm}] ${e.msg}`).join("\n"), fetchFn);
+    const r = await sendAlert(env, fresh.map((e) => `[台股提醒 ${hm}] ${e.msg}`).join("\n").slice(0, ALERT_TEXT_MAX), fetchFn);
     sent = r.sent;
   } catch (e) { console.log("alerts send:", e && e.message); }
   const ev = logObj.ev.concat(fresh.map((e) => ({ ts: nowMs, id: e.id, msg: e.msg, sent: sent ? 1 : 0 })));

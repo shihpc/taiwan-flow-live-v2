@@ -1,7 +1,7 @@
 // 第九期：離線提醒——事件判定/去重/通道 離線單元測試（無需 token，mock KV/fetch）
 // 執行：cd worker && node test/alerts.mjs
 import { detectIdxEvent, detectSubEvents, dedupAlerts, webhookRequest, sendAlert, runAlerts,
-  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal } from "../src/index.js";
+  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo } from "../src/index.js";
 
 let pass = 0, fail = 0;
 function chk(name, ok, detail) {
@@ -204,6 +204,11 @@ const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX
   const mixed = parseLevels({ ...LV_DOC, zones: [{ lo: NaN, hi: 1 }, { side: "X", lo: 100, hi: 200, kinds: 0, kind_names: [1, "均線"] }] });
   chk("parseLevels 壞的那筆丟掉、side 不明當 A、kinds 缺用名稱數", mixed && mixed.zones.length === 1 && mixed.zones[0].side === "A" && mixed.zones[0].kinds === 1 && mixed.zones[0].names[0] === "均線", JSON.stringify(mixed));
 
+  const proto = parseLevels({ ...LV_DOC, zones: [{ side: "constructor", lo: 100, hi: 200, kinds: 1, kind_names: ["x".repeat(500)] }] });
+  chk("parseLevels side 原型鍵當 A、方法名截 20 字", proto && proto.zones[0].side === "A" && proto.zones[0].names[0].length === 20, JSON.stringify(proto));
+  const dup = detectLevelEvents([{ t: "10:05", idx: 210 }, { t: "10:06", idx: 190 }], "10:06",
+    parseLevels({ ...LV_DOC, close: 300, zones: [{ side: "S", lo: 100, hi: 200, kinds: 2, kind_names: ["a", "b"] }, { side: "S", lo: 200, hi: 200, kinds: 1, kind_names: ["c"] }] }));
+  chk("兩個帶共用同一個邊只報一次", dup.length === 1 && dup[0].id === "lv:2026-12-08:dn:200", JSON.stringify(dup));
   chk("prevTradingDayISO 週三→週二", prevTradingDayISO("2026-12-09", null) === "2026-12-08");
   chk("prevTradingDayISO 週一→上週五", prevTradingDayISO("2026-12-07", null) === "2026-12-04");
   const cal = parseHolidayCal({ schema: 1, years: [2026], closed: ["2026-12-08"] });
@@ -318,9 +323,27 @@ const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX
       rr = await runAlerts(b.env, { date: d, hour: 10, minute: 7, dow: 3 }, null);
       chk("過期提示當日一次", rr.events === 0, JSON.stringify(rr));
     }
+    // 今日稍早讀成功過 → 之後某分鐘讀取失敗時沿用記住的那份，穿越不漏
+    {
+      const b = mkEnv();
+      _resetLevelsMemo(); lvBody = LV_DOC;
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }]));
+      await runAlerts(b.env, { date: d, hour: 10, minute: 0, dow: 3 }, null);
+      lvBody = "ERR";
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }, { t: "10:01", amt: 1, idx: 38650, chg: 0 }]));
+      const rr = await runAlerts(b.env, { date: d, hour: 10, minute: 1, dow: 3 }, null);
+      chk("讀取失敗沿用今日稍早那份", rr.events === 1 && JSON.parse(b.store.get("alerts:log")).ev.some((e) => e.id === "lv:2026-12-08:dn:38660"), JSON.stringify(rr));
+      // 隔日不沿用昨天記住的
+      const c = mkEnv();
+      c.store.set("series:2026-12-10", JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }, { t: "10:01", amt: 1, idx: 38650, chg: 0 }]));
+      const r2 = await runAlerts(c.env, { date: "2026-12-10", hour: 10, minute: 1, dow: 4 }, null);
+      chk("記住的點位不跨日", r2.events === 0, JSON.stringify(r2));
+      _resetLevelsMemo();
+    }
     // 讀取失敗：一般分鐘靜默；09:05／10:05 取樣點才提示
     {
       const b = mkEnv();
+      _resetLevelsMemo();
       b.store.set(`series:${d}`, JSON.stringify([{ t: "10:05", amt: 1, idx: 38700, chg: 0 }, { t: "10:06", amt: 1, idx: 38650, chg: 0 }]));
       lvBody = "ERR";
       let rr = await runAlerts(b.env, { date: d, hour: 10, minute: 6, dow: 3 }, null);
