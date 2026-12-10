@@ -1,7 +1,7 @@
 // 第九期：離線提醒——事件判定/去重/通道 離線單元測試（無需 token，mock KV/fetch）
 // 執行：cd worker && node test/alerts.mjs
 import { detectIdxEvent, detectSubEvents, dedupAlerts, webhookRequest, sendAlert, runAlerts,
-  lineRequest, handleLineWebhook } from "../src/index.js";
+  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo } from "../src/index.js";
 
 let pass = 0, fail = 0;
 function chk(name, ok, detail) {
@@ -159,6 +159,7 @@ function chk(name, ok, detail) {
     async put(k, v, o) { store.set(k, v); puts.push(k); },
   };
   const d = "2026-07-20";
+  store.set("alerts:cfg", JSON.stringify({ idx5_on: true }));   // 事件①自 2026-12-09 起預設關，本段測的是開啟後的既有行為
   store.set(`series:${d}`, JSON.stringify([
     { t: "09:30", amt: 100, idx: 23000, chg: 0 }, { t: "09:35", amt: 120, idx: 23050, chg: 50 },
   ]));
@@ -180,6 +181,190 @@ function chk(name, ok, detail) {
     const before = puts.length;
     const r3x = await runAlerts(env, { date: d, hour: 14, minute: 0, dow: 1 }, null);
     chk("盤外時段 skip", r3x.skipped === true && puts.length === before, JSON.stringify(r3x));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// ---- 事件③：加權指數穿越技術分析點位（docs/level-alerts.md）----
+const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX", date: "2026-12-08", prov: false, close: 38976.1,
+  tol: 120, span: 240, per: "D", opt: true, foreign: true, zones: [
+    { side: "S", lo: 37000, hi: 37000, kinds: 1, kind_names: ["選擇權未平倉"], items: [{ p: 37000, label: "x" }] },
+    { side: "S", lo: 37815, hi: 38660, kinds: 6, kind_names: ["樞軸點", "轉折高低", "選擇權未平倉", "整數關卡", "黃金分割", "分價成交"], items: [] },
+    { side: "A", lo: 38900, hi: 39100, kinds: 2, kind_names: ["均線", "樞軸點"], items: [] },
+    { side: "R", lo: 39500, hi: 39800, kinds: 3, kind_names: ["均線", "缺口", "整數關卡"], items: [] },
+  ] };
+{
+  const lv = parseLevels(LV_DOC);
+  chk("parseLevels 正常檔", lv && lv.date === "2026-12-08" && lv.close === 38976.1 && lv.zones.length === 4, JSON.stringify(lv));
+  for (const [nm, bad] of [["null", null], ["schema 2", { ...LV_DOC, schema: 2 }], ["schema 字串", { ...LV_DOC, schema: "1" }], ["symbol 不符", { ...LV_DOC, symbol: "TPEx" }],
+    ["date 壞", { ...LV_DOC, date: "20261208" }], ["close 非數值", { ...LV_DOC, close: "38976" }], ["close 0", { ...LV_DOC, close: 0 }],
+    ["zones 非陣列", { ...LV_DOC, zones: {} }], ["zones 空", { ...LV_DOC, zones: [] }], ["zones 全壞", { ...LV_DOC, zones: [{ lo: "a", hi: 1 }, { lo: 5, hi: 4 }, null] }]])
+    chk(`parseLevels 拒收：${nm}`, parseLevels(bad) === null);
+  const mixed = parseLevels({ ...LV_DOC, zones: [{ lo: NaN, hi: 1 }, { side: "X", lo: 100, hi: 200, kinds: 0, kind_names: [1, "均線"] }] });
+  chk("parseLevels 壞的那筆丟掉、side 不明當 A、kinds 缺用名稱數", mixed && mixed.zones.length === 1 && mixed.zones[0].side === "A" && mixed.zones[0].kinds === 1 && mixed.zones[0].names[0] === "均線", JSON.stringify(mixed));
+
+  const proto = parseLevels({ ...LV_DOC, zones: [{ side: "constructor", lo: 100, hi: 200, kinds: 1, kind_names: ["x".repeat(500)] }] });
+  chk("parseLevels side 原型鍵當 A、方法名截 20 字", proto && proto.zones[0].side === "A" && proto.zones[0].names[0].length === 20, JSON.stringify(proto));
+  const dup = detectLevelEvents([{ t: "10:05", idx: 210 }, { t: "10:06", idx: 190 }], "10:06",
+    parseLevels({ ...LV_DOC, close: 300, zones: [{ side: "S", lo: 100, hi: 200, kinds: 2, kind_names: ["a", "b"] }, { side: "S", lo: 200, hi: 200, kinds: 1, kind_names: ["c"] }] }));
+  chk("兩個帶共用同一個邊只報一次", dup.length === 1 && dup[0].id === "lv:2026-12-08:dn:200", JSON.stringify(dup));
+  chk("prevTradingDayISO 週三→週二", prevTradingDayISO("2026-12-09", null) === "2026-12-08");
+  chk("prevTradingDayISO 週一→上週五", prevTradingDayISO("2026-12-07", null) === "2026-12-04");
+  const cal = parseHolidayCal({ schema: 1, years: [2026], closed: ["2026-12-08"] });
+  chk("prevTradingDayISO 跳過行事曆休市日", cal && prevTradingDayISO("2026-12-09", cal) === "2026-12-07", String(cal && prevTradingDayISO("2026-12-09", cal)));
+  chk("休市日隔天：點位檔資料日為休市前一交易日才新鮮", levelsFresh({ ...lv, date: "2026-12-07" }, "2026-12-09", cal) === true && levelsFresh(lv, "2026-12-09", cal) === false);
+  chk("levelsFresh 前一交易日＝新鮮", levelsFresh(lv, "2026-12-09", null) === true);
+  chk("levelsFresh 當日檔（晚間已重算）不算新鮮", levelsFresh(lv, "2026-12-08", null) === false);
+  chk("levelsFresh 落後兩日＝過期", levelsFresh(lv, "2026-12-10", null) === false);
+  chk("levelsFresh null", levelsFresh(null, "2026-12-09", null) === false);
+
+  const mk = (pts) => pts.map(([t, idx]) => ({ t, amt: 1, idx, chg: null }));
+  const ids = (ev) => ev.map((e) => e.id).join(",");
+  // 向下穿越支撐帶上緣
+  let ev = detectLevelEvents(mk([["10:05", 38700.1], ["10:06", 38650.2]]), "10:06", lv);
+  chk("向下穿越上緣", ev.length === 1 && ev[0].id === "lv:2026-12-08:dn:38660" && ev[0].once === true, JSON.stringify(ev));
+  chk("訊息含方向、邊、帶、方法數、起訖", ev.length === 1 && ev[0].msg === "加權指數向下穿越 38,660（支撐帶 37,815–38,660 上緣，6 種方法）：10:05 38700.1 → 10:06 38650.2", ev[0] && ev[0].msg);
+  // 向上穿越壓力帶下緣、再穿越上緣
+  ev = detectLevelEvents(mk([["11:00", 39490], ["11:01", 39510]]), "11:01", lv);
+  chk("向上穿越壓力帶下緣", ids(ev) === "lv:2026-12-08:up:39500" && ev[0].msg.includes("向上穿越 39,500（壓力帶 39,500–39,800 下緣，3 種方法）"), JSON.stringify(ev));
+  ev = detectLevelEvents(mk([["11:00", 39790], ["11:01", 39801]]), "11:01", lv);
+  chk("向上穿越壓力帶上緣", ids(ev) === "lv:2026-12-08:up:39800", JSON.stringify(ev));
+  // 跌破整個帶（下緣）；站回（向上穿越支撐帶下緣）也通知
+  ev = detectLevelEvents(mk([["12:00", 37820], ["12:01", 37810]]), "12:01", lv);
+  chk("向下穿越下緣", ids(ev) === "lv:2026-12-08:dn:37815", JSON.stringify(ev));
+  ev = detectLevelEvents(mk([["12:00", 37810], ["12:01", 37820]]), "12:01", lv);
+  chk("向上穿越支撐帶下緣", ids(ev) === "lv:2026-12-08:up:37815", JSON.stringify(ev));
+  // 單一價位：只有一個邊、訊息帶方法名
+  ev = detectLevelEvents(mk([["12:30", 37001], ["12:31", 36990]]), "12:31", lv);
+  chk("單一價位", ev.length === 1 && ev[0].id === "lv:2026-12-08:dn:37000" && ev[0].msg.includes("向下穿越 37,000（支撐價位，1 種方法：選擇權未平倉）"), JSON.stringify(ev));
+  // 前收所在帶
+  ev = detectLevelEvents(mk([["09:30", 38950], ["09:31", 38890]]), "09:31", lv);
+  chk("前收所在帶下緣", ev.length === 1 && ev[0].msg.includes("前收所在帶 38,900–39,100 下緣"), JSON.stringify(ev));
+  // 沒穿越
+  chk("同側移動不觸發", detectLevelEvents(mk([["10:05", 38700], ["10:06", 38670]]), "10:06", lv).length === 0);
+  chk("剛好落在邊上不算向下穿越", detectLevelEvents(mk([["10:05", 38700], ["10:06", 38660]]), "10:06", lv).length === 0);
+  ev = detectLevelEvents(mk([["10:06", 38660], ["10:07", 38659.9]]), "10:07", lv);
+  chk("從邊上再往下才算（參考點 ≥ 邊）", ids(ev) === "lv:2026-12-08:dn:38660", JSON.stringify(ev));
+  // 一分鐘跨多個邊
+  ev = detectLevelEvents(mk([["10:05", 38950], ["10:06", 38600]]), "10:06", lv);
+  chk("一分鐘跨兩個邊各一則", ids(ev) === "lv:2026-12-08:dn:38660,lv:2026-12-08:dn:38900", JSON.stringify(ev));
+  // 當日第一點：以前收為參考（跳空開低）
+  ev = detectLevelEvents(mk([["09:00", 38500]]), "09:00", lv);
+  chk("開盤跳空以前收為參考", ids(ev) === "lv:2026-12-08:dn:38660,lv:2026-12-08:dn:38900" && ev[0].msg.includes("前收 38976.1 → 09:00 38500"), JSON.stringify(ev));
+  chk("開盤在前收同一格不觸發", detectLevelEvents(mk([["09:00", 38980]]), "09:00", lv).length === 0);
+  // 參考點取本分鐘之前最後一個有值的點（中間漏格或 idx 為 null 不影響）
+  ev = detectLevelEvents([{ t: "10:00", idx: 38700 }, { t: "10:03", idx: null }, { t: "10:09", idx: 38600 }], "10:09", lv);
+  chk("漏格仍以最後有值點為參考", ids(ev) === "lv:2026-12-08:dn:38660" && ev[0].msg.includes("10:00 38700 → 10:09 38600"), JSON.stringify(ev));
+  // 防護
+  chk("最新點非本分鐘不判", detectLevelEvents(mk([["10:05", 38700], ["10:06", 38600]]), "10:07", lv).length === 0);
+  chk("最新點 idx 為 null 不判", detectLevelEvents([{ t: "10:05", idx: 38700 }, { t: "10:06", idx: null }], "10:06", lv).length === 0);
+  chk("空 series／無點位不炸", detectLevelEvents([], "10:06", lv).length === 0 && detectLevelEvents(mk([["10:06", 1]]), "10:06", null).length === 0);
+}
+
+// ---- runAlerts 整合：事件③（mock KV + 依網址回應的 fetch）----
+{
+  const mkEnv = () => {
+    const store = new Map(), puts = [];
+    const kv = {
+      async get(k, ty) { const v = store.get(k); return v === undefined ? null : (ty === "json" ? JSON.parse(v) : v); },
+      async put(k, v) { store.set(k, v); puts.push(k); },
+    };
+    return { store, puts, env: { FLOW_KV: kv, DATA_BASE: "https://x.invalid" } };
+  };
+  const realFetch = globalThis.fetch;
+  let lvBody = LV_DOC, lvHits = 0;
+  globalThis.fetch = async (u) => {
+    if (String(u) === LEVELS_URL) { lvHits++; return lvBody === "ERR" ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => lvBody }; }
+    return { ok: false, status: 599 };   // morning.json、行事曆等一律失敗（行事曆 fail-open＝只排週末）
+  };
+  try {
+    const d = "2026-12-09";   // 週三；前一交易日 12-08
+    const { store, puts, env } = mkEnv();
+    const setSeries = (pts) => store.set(`series:${d}`, JSON.stringify(pts.map(([t, idx]) => ({ t, amt: 1, idx, chg: 0 }))));
+    setSeries([["10:05", 38700], ["10:06", 38650]]);
+    let r = await runAlerts(env, { date: d, hour: 10, minute: 6, dow: 3 }, null);
+    chk("runAlerts 事件③觸發並寫 log", r.events === 1 && puts.filter((k) => k === "alerts:log").length === 1 && lvHits >= 1, JSON.stringify(r));
+    let lg = JSON.parse(store.get("alerts:log"));
+    chk("log id 含資料日與邊", lg.ev.length === 1 && lg.ev[0].id === "lv:2026-12-08:dn:38660", JSON.stringify(lg));
+    // 預設不再送 5 分急漲急跌：5 分跌 500 點也只有點位事件
+    setSeries([["10:10", 38655], ["10:15", 38155]]);
+    r = await runAlerts(env, { date: d, hour: 10, minute: 15, dow: 3 }, null);
+    lg = JSON.parse(store.get("alerts:log"));
+    chk("事件①預設關閉", !lg.ev.some((e) => String(e.id).startsWith("idx5")), JSON.stringify(lg));
+    // 同一個邊、同方向，隔 3 小時再穿越 → 當日不重送（超過 30 分去重窗也一樣）
+    for (const e of lg.ev) e.ts -= 3 * 3600e3;
+    store.set("alerts:log", JSON.stringify(lg));
+    const n0 = puts.length;
+    setSeries([["13:00", 38700], ["13:01", 38650]]);
+    r = await runAlerts(env, { date: d, hour: 13, minute: 1, dow: 3 }, null);
+    chk("同邊同向當日只一次", r.events === 0 && r.deduped === 1 && puts.length === n0, JSON.stringify(r));
+    // 同一個邊反方向 → 另計一次
+    setSeries([["13:05", 38650], ["13:06", 38700]]);
+    r = await runAlerts(env, { date: d, hour: 13, minute: 6, dow: 3 }, null);
+    chk("同邊反向另計", r.events === 1 && JSON.parse(store.get("alerts:log")).ev.some((e) => e.id === "lv:2026-12-08:up:38660"), JSON.stringify(r));
+    // 09:00 第一點即可判（舊窗 09:06 前 skip）
+    {
+      const b = mkEnv();
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "09:00", amt: 1, idx: 38500, chg: 0 }]));
+      const rr = await runAlerts(b.env, { date: d, hour: 9, minute: 0, dow: 3 }, null);
+      chk("09:00 開盤跳空即判", rr.events === 2, JSON.stringify(rr));
+      const r0 = await runAlerts(b.env, { date: d, hour: 8, minute: 59, dow: 3 }, null);
+      chk("09:00 前 skip", r0.skipped === true);
+    }
+    // 點位檔過期（資料日不是前一交易日）→ 不判穿越、當日提示一次
+    {
+      const b = mkEnv();
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:05", amt: 1, idx: 38700, chg: 0 }, { t: "10:06", amt: 1, idx: 38650, chg: 0 }]));
+      lvBody = { ...LV_DOC, date: "2026-12-07" };
+      let rr = await runAlerts(b.env, { date: d, hour: 10, minute: 6, dow: 3 }, null);
+      const e1 = JSON.parse(b.store.get("alerts:log")).ev;
+      chk("過期：只有未就緒提示、沒有穿越事件", rr.events === 1 && e1.length === 1 && e1[0].id === `lv-stale:${d}` && e1[0].msg.includes("資料日 2026-12-07"), JSON.stringify(e1));
+      rr = await runAlerts(b.env, { date: d, hour: 10, minute: 7, dow: 3 }, null);
+      chk("過期提示當日一次", rr.events === 0, JSON.stringify(rr));
+    }
+    // 今日稍早讀成功過 → 之後某分鐘讀取失敗時沿用記住的那份，穿越不漏
+    {
+      const b = mkEnv();
+      _resetLevelsMemo(); lvBody = LV_DOC;
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }]));
+      await runAlerts(b.env, { date: d, hour: 10, minute: 0, dow: 3 }, null);
+      lvBody = "ERR";
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }, { t: "10:01", amt: 1, idx: 38650, chg: 0 }]));
+      const rr = await runAlerts(b.env, { date: d, hour: 10, minute: 1, dow: 3 }, null);
+      chk("讀取失敗沿用今日稍早那份", rr.events === 1 && JSON.parse(b.store.get("alerts:log")).ev.some((e) => e.id === "lv:2026-12-08:dn:38660"), JSON.stringify(rr));
+      // 隔日不沿用昨天記住的
+      const c = mkEnv();
+      c.store.set("series:2026-12-10", JSON.stringify([{ t: "10:00", amt: 1, idx: 38700, chg: 0 }, { t: "10:01", amt: 1, idx: 38650, chg: 0 }]));
+      const r2 = await runAlerts(c.env, { date: "2026-12-10", hour: 10, minute: 1, dow: 4 }, null);
+      chk("記住的點位不跨日", r2.events === 0, JSON.stringify(r2));
+      _resetLevelsMemo();
+    }
+    // 讀取失敗：一般分鐘靜默；09:05／10:05 取樣點才提示
+    {
+      const b = mkEnv();
+      _resetLevelsMemo();
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:05", amt: 1, idx: 38700, chg: 0 }, { t: "10:06", amt: 1, idx: 38650, chg: 0 }]));
+      lvBody = "ERR";
+      let rr = await runAlerts(b.env, { date: d, hour: 10, minute: 6, dow: 3 }, null);
+      chk("讀取失敗一般分鐘靜默", rr.events === 0 && b.puts.length === 0, JSON.stringify(rr));
+      rr = await runAlerts(b.env, { date: d, hour: 10, minute: 5, dow: 3 }, null);
+      chk("讀取失敗在取樣點提示", rr.events === 1 && JSON.parse(b.store.get("alerts:log")).ev[0].id === `lv-stale:${d}`, JSON.stringify(rr));
+      lvBody = { schema: 2 };
+      const c = mkEnv();
+      c.store.set(`series:${d}`, JSON.stringify([{ t: "09:05", amt: 1, idx: 38700, chg: 0 }]));
+      rr = await runAlerts(c.env, { date: d, hour: 9, minute: 5, dow: 3 }, null);
+      chk("格式不符視同讀取失敗", rr.events === 1, JSON.stringify(rr));
+    }
+    // cfg 關閉事件③ → 不抓點位檔
+    {
+      const b = mkEnv();
+      b.store.set("alerts:cfg", JSON.stringify({ lv_on: false }));
+      b.store.set(`series:${d}`, JSON.stringify([{ t: "10:05", amt: 1, idx: 38700, chg: 0 }, { t: "10:06", amt: 1, idx: 38650, chg: 0 }]));
+      lvBody = LV_DOC; const h0 = lvHits;
+      const rr = await runAlerts(b.env, { date: d, hour: 10, minute: 6, dow: 3 }, null);
+      chk("lv_on=false 不抓不判", rr.events === 0 && lvHits === h0, JSON.stringify(rr));
+    }
   } finally {
     globalThis.fetch = realFetch;
   }
