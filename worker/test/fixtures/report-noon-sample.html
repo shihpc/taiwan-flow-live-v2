@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-Hant">
+<!-- ══ 每日午報組稿規範（2026-12-07 第 1 期起；每日產製 session 必讀，正本＝docs/noon-report.md 與 CLAUDE.md「每日午報產製規範」；2026-12-09 起由「每日晚報」改名，產製時間提前到 17:05，三大法人為 17:01 初值、標題要標「初值」）══
+  固定標示：刊頭必須逐字顯示「AI 研判，未經回測，非保證」（鐵律 8，使用者 2026-12-07 裁定；驗證到期日 2027-02-01）。
+  結構順序（section id 不可改名，tests/test_daily_noon.py 守門）：刊頭 → nav.toc → #sec-today 今日盤勢(table.pos，含一列「台指期夜盤」截至產製時間的報價；取不到寫「未取得」)
+  → #sec-inst 三大法人進出(table.pos.inst，每表標資料日，正數用半形 +) → #sec-bias 整體傾向(偏多／觀望偏多／觀望／觀望偏空／偏空五擇一，寫在 p.bias 的 .tg 內＋一句依據)
+  → #sec-plan 操作策略(今晚夜盤＋下一個交易日日盤；.plan 內「多單」「空單」兩欄都要有，每欄各有「夜盤」「日盤」一列——列首固定只把「夜盤」「日盤」兩字包成粗體，括號說明放在粗體之後——再列部位／目標／停損／出場期限／失效情境)
+  → #sec-cal 未來兩週事件(table.pos：時間(台灣)｜事件｜傾向｜備註；滾動 14 天，過期事件刪除；傾向用語限 docs/noon-report.md §2 所列；時間欄每列帶一個 .ses 時段標籤：日盤／夜盤／空窗，判定規則見 docs/noon-report.md §7) → #sec-play 事件後劇本
+  → #sec-risk 風險提醒＋免責 → 歷史存檔(只留最近 7 期)。
+  硬預算：當期正文（歷史存檔前）≤3,500 漢字；數字一律附資料日與來源；查不到標「未取得」，不得估計。
+  表格固定四欄，第 4 欄放備註：手機寬度（≤560px）下 CSS 會把第 4 欄排到該列下方，別把主要數字放第 4 欄。
+  </body> 前的 postMessage 自動高度 script 必須原樣保留（t:"noon-h"，index.html 依它調整 #noonFrame 高度）。 ══ -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>每日午報</title>
+<style>
+  :root {
+    --paper: #FAF8F4;
+    --ink: #24312E;
+    --ink-soft: #5C6B66;
+    --accent: #2E6E5F;
+    --rule: #D9D4CA;
+    --why-bg: #EFF3EE;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #171B1A;
+      --ink: #E4E8E4;
+      --ink-soft: #98A5A0;
+      --accent: #6FBFA9;
+      --rule: #333B38;
+      --why-bg: #212925;
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper: #171B1A;
+    --ink: #E4E8E4;
+    --ink-soft: #98A5A0;
+    --accent: #6FBFA9;
+    --rule: #333B38;
+    --why-bg: #212925;
+  }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", sans-serif;
+    line-height: 1.75;
+    margin: 0;
+    padding: 0 1.25rem 4rem;
+  }
+  .sheet { max-width: 42rem; margin: 0 auto; }
+  header.masthead {
+    padding: 2.5rem 0 1.25rem;
+    border-bottom: 3px double var(--rule);
+    margin-bottom: 2rem;
+  }
+  .masthead .kicker { color: var(--accent); font-size: .8rem; letter-spacing: .35em; margin: 0 0 .5rem; }
+  .masthead h1 {
+    font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+    font-size: clamp(1.8rem, 5vw, 2.4rem);
+    font-weight: 700; letter-spacing: .12em; margin: 0; text-wrap: balance;
+  }
+  .masthead .dateline { margin: .6rem 0 0; color: var(--ink-soft); font-size: .9rem; font-variant-numeric: tabular-nums; }
+  .masthead .dateline strong { color: var(--ink); font-weight: 600; }
+  section.block { margin-bottom: 2.75rem; }
+  .block > h2 {
+    font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+    font-size: 1.25rem; letter-spacing: .2em; color: var(--accent);
+    border-bottom: 1px solid var(--rule); padding-bottom: .4rem; margin: 0 0 1.1rem;
+  }
+  article.item { margin-bottom: 1.6rem; }
+  .item h3 { font-size: 1.05rem; font-weight: 700; margin: 0 0 .35rem; text-wrap: balance; }
+  .item p.sum { margin: 0 0 .5rem; }
+  .item .why {
+    background: var(--why-bg); border-left: 3px solid var(--accent);
+    padding: .45rem .8rem; margin: 0 0 .5rem; border-radius: 0 4px 4px 0; font-size: .95rem;
+  }
+  .item .why b { color: var(--accent); font-weight: 600; }
+  .item .meta { font-size: .82rem; color: var(--ink-soft); }
+  .item .meta a { color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); }
+  .item .meta a:hover { border-bottom-style: solid; }
+  .item .meta a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ul.cal { margin: .2rem 0 0 1.2rem; padding: 0; }
+  ul.cal li { margin-bottom: .5rem; }
+  p.final {
+    font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+    font-size: 1.05rem; background: var(--why-bg); border-left: 3px solid var(--accent);
+    padding: .7rem 1rem; border-radius: 0 4px 4px 0;
+  }
+  .note { font-size: .85rem; color: var(--ink-soft); border-top: 1px solid var(--rule); padding-top: 1rem; }
+  section.archive { margin-top: 3rem; }
+  .archive > h2 {
+    font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+    font-size: 1.1rem; letter-spacing: .2em; color: var(--ink-soft);
+    border-bottom: 1px solid var(--rule); padding-bottom: .4rem;
+  }
+  .archive details { border-bottom: 1px dashed var(--rule); padding: .5rem 0; }
+  .archive summary { cursor: pointer; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .archive ul { margin: .5rem 0 .5rem 1.2rem; padding: 0; font-size: .9rem; color: var(--ink-soft); }
+  /* 速讀版新增樣式 */
+  .fastread { font-size: .72rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 3px; padding: 0 .35em; margin-left: .4em; white-space: nowrap; }
+  nav.toc { font-size: .82rem; color: var(--ink-soft); margin: -.8rem 0 2rem; line-height: 2; }
+  nav.toc a { color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); }
+  nav.toc a:hover { border-bottom-style: solid; }
+  .poswrap { overflow-x: auto; }
+  table.pos { width: 100%; border-collapse: collapse; font-size: .86rem; font-variant-numeric: tabular-nums; }
+  table.pos th, table.pos td { border-bottom: 1px solid var(--rule); padding: .3rem .45rem; text-align: left; vertical-align: top; }
+  table.pos th { color: var(--ink-soft); font-weight: 600; font-size: .78rem; }
+  table.pos td:last-child { color: var(--ink-soft); font-size: .82rem; }
+  ul.stocks { margin: .2rem 0 0 1.2rem; padding: 0; }
+  ul.stocks li { margin-bottom: .45rem; }
+  details.more { font-size: .88rem; color: var(--ink-soft); margin: 0 0 .5rem; }
+  details.more summary { cursor: pointer; color: var(--accent); }
+  details.lifeblock { border: 1px solid var(--rule); border-radius: 6px; padding: .5rem 1rem; background: var(--why-bg); }
+  details.lifeblock summary { cursor: pointer; font-weight: 600; }
+  details.lifeblock h3 { font-size: .95rem; color: var(--accent); margin: .9rem 0 .3rem; }
+  details.lifeblock p { margin: 0 0 .45rem; font-size: .9rem; }
+  details.lifeblock .meta { font-size: .78rem; color: var(--ink-soft); }
+  details.lifeblock .meta a { color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); }
+
+  /* 每日晚報新增樣式（2026-12-07） */
+  .label8 { display: inline-block; font-size: .78rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 3px; padding: 0 .45em; margin: .5rem 0 0; }
+  .bias { font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif; font-size: 1.2rem; font-weight: 700; margin: 0 0 .4rem; }
+  .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 560px) { .plan { grid-template-columns: 1fr; } }
+  .plan .side { border: 1px solid var(--rule); border-radius: 6px; padding: .6rem .9rem; }
+  .plan .side h3 { font-size: 1rem; margin: 0 0 .4rem; }
+  .plan .side ul { margin: 0 0 0 1.1rem; padding: 0; font-size: .92rem; }
+  .plan .side li { margin-bottom: .25rem; }
+  .tg { font-size: .78rem; border: 1px solid currentColor; border-radius: 3px; padding: 0 .35em; white-space: nowrap; }
+  .tg.long { color: #C0392B; } .tg.short { color: #1E8E5A; } .tg.neu { color: var(--ink-soft); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tg.long { color: #E57368; } :root:not([data-theme="light"]) .tg.short { color: #5FC08F; } }
+  :root[data-theme="dark"] .tg.long { color: #E57368; } :root[data-theme="dark"] .tg.short { color: #5FC08F; }
+  table.pos.inst td:nth-child(2), table.pos.inst td:nth-child(3) { white-space: nowrap; }
+  .poswrap + .poswrap { margin-top: 1rem; }
+  /* 直接掛在 section 下的 why／meta（晨報樣式只涵蓋 .item 內的） */
+  .block > p.why { background: var(--why-bg); border-left: 3px solid var(--accent); padding: .45rem .8rem; margin: .6rem 0 .5rem; border-radius: 0 4px 4px 0; font-size: .95rem; }
+  .block > p.meta { font-size: .82rem; color: var(--ink-soft); }
+  .block > p.meta a { color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); }
+  .block > p.meta a:hover { border-bottom-style: solid; }
+  /* 手機窄螢幕（2026-12-07）：第 4 欄「備註」改排到該列下方、佔滿整列，避免被擠成一行兩三個字 */
+  @media (max-width: 560px) {
+    table.pos, table.pos thead, table.pos tbody { display: block; }
+    table.pos tr { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.1fr); border-bottom: 1px solid var(--rule); }
+    #sec-cal table.pos tr { grid-template-columns: minmax(0, .9fr) minmax(0, 1.5fr) 5.2em; }
+    table.pos th, table.pos td { border-bottom: 0; }
+    table.pos th:nth-child(4) { display: none; }
+    table.pos td:nth-child(4) { grid-column: 1 / -1; padding-top: 0; padding-bottom: .45rem; }
+    table.pos td:nth-child(4):empty { display: none; }
+    table.pos.inst td:nth-child(2), table.pos.inst td:nth-child(3) { white-space: normal; }
+  }
+  .ses { font-size: .72rem; color: var(--ink-soft); border: 1px solid var(--rule); border-radius: 3px; padding: 0 .3em; margin-left: .25em; white-space: nowrap; }
+  ul.play { margin: .2rem 0 0 1.2rem; padding: 0; } ul.play li { margin-bottom: .55rem; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <header class="masthead">
+    <p class="kicker">NOON BRIEF</p>
+    <h1>每日午報</h1>
+    <p class="dateline"><strong>2026 年 12 月 7 日（週一）</strong> · 第 1 期 · 截至台北時間 21:40（首期手動產製，夜盤納入後改版；常態為交易日 18:00）· 期指多空參考</p>
+    <p class="label8">AI 研判，未經回測，非保證</p>
+  </header>
+
+  <nav class="toc"><a href="#sec-today">盤勢</a>｜<a href="#sec-inst">三大法人</a>｜<a href="#sec-bias">傾向</a>｜<a href="#sec-plan">策略</a>｜<a href="#sec-cal">兩週事件</a>｜<a href="#sec-play">劇本</a>｜<a href="#sec-risk">風險</a></nav>
+
+  <section class="block" id="sec-today">
+    <h2>今日盤勢（資料日 12/7）</h2>
+    <div class="poswrap">
+    <table class="pos">
+      <thead><tr><th>項目</th><th>收盤</th><th>漲跌</th><th>備註</th></tr></thead>
+      <tbody>
+      <tr><td><b>加權指數</b></td><td><b>38,886.28</b></td><td><b>−2,077.18（−5.07%）</b></td><td>高 40,076.48／低 38,886.28＝收在全日最低；成交 6,606.36 億（中央社，二手）</td></tr>
+      <tr><td><b>12 月台指期</b></td><td><b>38,887</b></td><td><b>−1,795</b></td><td>正價差 0.72 點</td></tr>
+      <tr><td><b>台指期夜盤</b>（12/7，截至 20:10）</td><td><b>39,057</b></td><td><b>+146（+0.3%）</b></td><td>開 39,041／高 39,391／低 38,978，仍在年線之下（二手，漲跌依來源）</td></tr>
+      <tr><td><b>櫃買指數</b></td><td><b>300.13</b></td><td><b>−17.77（−5.59%）</b></td><td>上市 139 漲／1,117 跌</td></tr>
+      <tr><td><b>台積電</b>（2330）</td><td><b>2,140</b></td><td><b>−120</b></td><td>收最低（二手）</td></tr>
+      <tr><td><b>均線位置</b></td><td>年線約 39,977</td><td>月線約 40,445</td><td>兩條同日跌破，轉為反彈壓力（二手）</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="why"><b>起因</b>：美國收緊 AI 晶片出口管制、輝達重查台灣供應鏈出貨流向（二手報導）。</p>
+    <p class="meta">來源：<a href="https://raw.githubusercontent.com/shihpc/taiwan-flow-live-v2/main/data/daysummary/latest.json">即時站收盤定格檔（12/7）</a>、<a href="https://www.cna.com.tw/news/afe/202612070116.aspx">中央社 12/7</a>、<a href="https://www.nownews.com/news/6898835">NOWnews 12/7</a>、<a href="https://udn.com/news/story/7255/9925538">聯合新聞網 12/7</a>、<a href="https://udn.com/news/story/7255/9925713">聯合新聞網（夜盤，12/7 20:10）</a></p>
+  </section>
+
+  <section class="block" id="sec-inst">
+    <h2>三大法人進出（資料日 12/7）</h2>
+    <div class="poswrap">
+    <table class="pos inst">
+      <thead><tr><th>現貨買賣超（億元）</th><th>12/7</th><th>12/4</th><th>備註</th></tr></thead>
+      <tbody>
+      <tr><td><b>外資</b>（上市）</td><td><b>−107.07</b></td><td>−412.18</td><td>賣超縮小</td></tr>
+      <tr><td><b>投信</b>（上市）</td><td><b>−67.79</b></td><td>+74.05</td><td>由買轉賣</td></tr>
+      <tr><td><b>自營商</b>（上市）</td><td><b>−32.46</b></td><td>−49.21</td><td></td></tr>
+      <tr><td><b>上市合計</b></td><td><b>−207.31</b></td><td>−387.34</td><td>三者同步賣超</td></tr>
+      <tr><td><b>上櫃合計</b></td><td><b>−20.15</b></td><td>−110.91</td><td>外資 −0.75、投信 −13.17、自營 −6.22</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="poswrap">
+    <table class="pos inst">
+      <thead><tr><th>期貨淨未平倉（口）</th><th>12/7</th><th>12/4</th><th>變化</th></tr></thead>
+      <tbody>
+      <tr><td><b>外資 台指期</b></td><td><b>−96,978</b></td><td>−103,586</td><td>淨空單減 6,608 口</td></tr>
+      <tr><td><b>投信 台指期</b></td><td><b>+97,036</b></td><td>+101,523</td><td>淨多單減 4,487 口</td></tr>
+      <tr><td><b>自營 台指期</b></td><td><b>−1,920</b></td><td>−1,966</td><td>+46 口</td></tr>
+      <tr><td><b>外資 小台+微台</b></td><td><b>+15,664</b></td><td>+17,531</td><td>淨多單減 1,867 口</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="why"><b>判讀</b>：外資現貨賣超由 412 億縮到 107 億，台指期淨空單還減了 6,608 口；投信則由買超 74 億轉為賣超 68 億。<b>推論</b>：今天的賣壓主力不像外資，大跌後外資反而在回補空單，這是短線不追空的依據之一。</p>
+    <p class="meta">來源：<a href="https://raw.githubusercontent.com/shihpc/taiwan-flows/main/data/totals.json">taiwan-flows totals.json</a>（千元換算億元，口徑依該檔）、<a href="https://raw.githubusercontent.com/shihpc/taiwan-flows/main/data/futures/20261207.json">taiwan-flows futures/20261207.json</a>（多方未平倉減空方未平倉，自算）；合計數與<a href="https://udn.com/news/story/7255/9925538">聯合新聞網</a>報導的 207.31 億相符</p>
+  </section>
+
+  <section class="block" id="sec-bias">
+    <h2>整體傾向</h2>
+    <p class="bias"><span class="tg short">觀望偏空</span></p>
+    <p class="why"><b>依據</b>：指數收最低且跌破年線、月線，未來兩週事件以升息、通膨、聽證居多；但單日跌 5% 且外資回補空單，隔日反彈機率不低。<b>做法</b>：主部位等反彈布空，短多只搶反彈。</p>
+  </section>
+
+  <section class="block" id="sec-plan">
+    <h2>操作策略（今晚夜盤＋12/8 日盤）</h2>
+    <div class="plan">
+      <div class="side">
+        <h3><span class="tg long">多單</span> 搶反彈</h3>
+        <ul>
+          <li><b>夜盤</b>（今晚至 12/8 05:00）：守住夜盤低 38,978 可小量試多，跌破就不做</li>
+          <li><b>日盤</b>（12/8）：開盤後守住今低 38,886 並止穩再進</li>
+          <li><b>部位</b>：小量；夜盤再減半</li>
+          <li><b>目標</b>：夜盤高 39,391，其次年線 39,977</li>
+          <li><b>停損</b>：跌破 38,500</li>
+          <li><b>出場期限</b>：12/10 晚 CPI 前</li>
+          <li><b>失效情境</b>：夜盤收在 38,886 之下，或日盤跳空跌破今低</li>
+        </ul>
+      </div>
+      <div class="side">
+        <h3><span class="tg short">空單</span> 反彈布空（主部位）</h3>
+        <ul>
+          <li><b>夜盤</b>（今晚至 12/8 05:00）：不追空；反彈過夜盤高 39,391、接近年線才開始布</li>
+          <li><b>日盤</b>（12/8）：反彈至 39,900–40,400 分批布空，沒到位不追</li>
+          <li><b>部位</b>：中等；夜盤成交的部分不超過一半</li>
+          <li><b>目標</b>：回測 38,886</li>
+          <li><b>停損</b>：站回月線 40,445 之上</li>
+          <li><b>出場期限</b>：帶過 12/10 晚，12/11 開盤檢視</li>
+          <li><b>失效情境</b>：FOMC 與博通都過關、指數放量站回月線</li>
+        </ul>
+      </div>
+    </div>
+    <p class="meta">價位依據：今日低點、夜盤高低點、年線與月線位置（見今日盤勢）。本表所列事件沒有落在今晚夜盤時段內的。部位大小以能承受跳空 500–800 點為準；夜盤量少、滑價大，進場一律帶停損單。</p>
+  </section>
+
+  <section class="block" id="sec-cal">
+    <h2>未來兩週事件（12/8–12/21，台灣時間）</h2>
+    <div class="poswrap">
+    <table class="pos">
+      <thead><tr><th>時間</th><th>事件</th><th>傾向</th><th>備註</th></tr></thead>
+      <tbody>
+      <tr><td>12/9（三）16:00<span class="ses">夜盤</span></td><td>財政部 11 月進出口統計</td><td><span class="tg neu">中性</span></td><td>引自 12/7 晨報的財政部預告</td></tr>
+      <tr><td>12/10（四）03:00<span class="ses">夜盤</span></td><td>FOMC 利率＋點陣圖</td><td><span class="tg neu">中性</span></td><td>升 1 碼已完全定價；升 2 碼或點陣圖偏鷹才是利空</td></tr>
+      <tr><td>12/10（四）早盤前<span class="ses">空窗</span></td><td>博通財報</td><td><span class="tg neu">中性</span></td><td>股價已比 6 月高點低 34%，預期不高</td></tr>
+      <tr><td>12/10（四）13:30 前後<span class="ses">日盤</span></td><td>台積電 11 月營收</td><td><span class="tg long">小偏多</span></td><td>10 月創新高；往例約在現貨收盤時公布（依媒體發稿時間推算），期貨日盤 13:45 收盤前先反應，夜盤延續</td></tr>
+      <tr><td>12/10（四）21:30<span class="ses">夜盤</span></td><td>美國 11 月 CPI</td><td><span class="tg short">偏空</span></td><td>偏熱會強化連續升息預期</td></tr>
+      <tr><td>12/10（四）晚<span class="ses">夜盤</span></td><td>黃仁勳眾院情報委員會機密聽證</td><td><span class="tg short">偏空</span></td><td>閉門無直播，衝擊來自會後議員發言</td></tr>
+      <tr><td>12/15（二）早盤前<span class="ses">空窗</span></td><td>甲骨文財報</td><td><span class="tg short">中性偏空</span></td><td>AI 資本支出與舉債的溫度計</td></tr>
+      <tr><td>12/15（二）21:30<span class="ses">夜盤</span></td><td>美國 11 月 PPI</td><td><span class="tg neu">中性</span></td><td>12/16 另有零售銷售</td></tr>
+      <tr><td>12/16（三）<span class="ses">日盤</span></td><td>台指期 12 月結算</td><td><span class="tg neu">波動大</span></td><td>依第三個星期三慣例推算，未直查期交所公告；到期契約 13:30 收盤，當晚夜盤只交易次月</td></tr>
+      <tr><td>12/17（四）<span class="ses">夜盤</span></td><td>台灣央行理監事會</td><td><span class="tg short">小偏空</span></td><td>金控普遍預期升息半碼；決議在日盤收盤後，由夜盤先反應；歐洲、英國央行同日</td></tr>
+      <tr><td>12/18（五）早盤前<span class="ses">空窗</span></td><td>美光財報</td><td><span class="tg neu">中性</span></td><td>看下一季展望，不是本季數字</td></tr>
+      <tr><td>12/18（五）<span class="ses">日盤</span></td><td>日銀決議＋美股年終選擇權結算</td><td><span class="tg short">偏空</span></td><td>市場預期升 1 碼至 1.50%，留意日圓套利平倉；美股結算落在當晚夜盤</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="meta"><b>時段標籤</b>：<span class="ses">日盤</span>08:45–13:45；<span class="ses">夜盤</span>15:00–次日 05:00，結果出來可即時進出；<span class="ses">空窗</span>05:00–08:45 無法交易，結果直接反映在日盤開盤跳空，要不要留倉須在夜盤收盤前決定。</p>
+    <p class="meta">來源（多為二手，時間換算為台灣時間）：<a href="https://rateprobability.com/fed">rateprobability（12/6）</a>、<a href="https://news.futunn.com/hk/post/1006603225/weekly-outlook-fed-rate-decision-plus-us-november-cpi-the">富途一週前瞻</a>、<a href="https://longbridge.com/zh-HK/news/307894199">長橋（博通）</a>、<a href="https://news.cnyes.com/news/id/6682087">鉅亨網（CPI）</a>、<a href="https://news.cnyes.com/news/id/6681281">鉅亨網（聽證）</a>、<a href="https://hk.investing.com/news/analyst-ratings/article-93CH-1793387">Investing.com（甲骨文）</a>、<a href="https://www.investing.com/analysis/the-options-market-may-be-underestimating-yearend-risk-200692992">Investing.com（PPI、零售、央行、結算）</a>、<a href="https://udn.com/news/story/7239/9922111">中央社（央行）</a>、<a href="https://news.cnyes.com/news/id/6678708">鉅亨網（美光）</a>、<a href="https://www.iima.or.jp/docs/column/2026/ei2026.40.pdf">國際通貨研究所（日銀）</a>、<a href="https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974">財政部預告</a>、<a href="https://www.taifex.com.tw/cht/4/aHIntroduction">期交所盤後交易制度（一手）</a></p>
+  </section>
+
+  <section class="block" id="sec-play">
+    <h2>事件後劇本</h2>
+    <ul class="play">
+      <li><b>FOMC（12/10 03:00，夜盤內）</b>：只升 1 碼且點陣圖溫和 → 多單續抱、空單延後；升 2 碼或點陣圖偏鷹 → 多單在夜盤直接停損、空單不等反彈就進。記者會 03:30 開始，05:00 夜盤收盤前定案。</li>
+      <li><b>博通（12/10 夜盤收盤後才公布，空窗）</b>：無法即時進出，結果反映在 12/10 日盤開盤跳空。夜盤收盤前先把部位降到能承受跳空的大小。財測過關 → 有利多單；失望 → 布空區下修到 39,400 附近。</li>
+      <li><b>CPI＋聽證（12/10 晚，夜盤內）</b>：21:30 CPI 出來可在夜盤即時處理。兩者都平安 → 空單在夜盤或 12/11 日盤回補；任一出事 → 空單續抱到下週。</li>
+      <li><b>12/17–18</b>：台灣央行（12/17，夜盤）、美光（12/18 夜盤收盤後，空窗）、日銀（12/18，日盤）。12/18 05:00 夜盤收盤前先降部位過美光。三者結果都溫和 → 轉偏多看年底作帳行情；否則避險部位留到 12/21，並決定是否留倉過週末。</li>
+    </ul>
+  </section>
+
+  <section class="block" id="sec-risk">
+    <h2>風險提醒</h2>
+    <p class="why">單日跌 5% 後隔天軋空反彈很常見；事件前押方向勝率有限。夜盤成交量比日盤少、價差與滑價較大，部位要比日盤小。價位與部位屬情境判斷。</p>
+    <p class="note">本刊為 AI 依公開資訊所做研判，未經回測，非保證，亦非投資顧問服務；期貨交易具高槓桿風險，盈虧自負。數字均標資料日，查不到者標「未取得」。事件前布局的做法訂於 2027-02-01 前回頭檢驗命中率。</p>
+  </section>
+
+  <section class="archive">
+    <h2>歷史存檔（近 7 期）</h2>
+    <p class="meta">本期為第 1 期，尚無前期。</p>
+  </section>
+</div>
+
+<script>
+(function(){
+  var post=function(){ parent.postMessage({t:"noon-h",h:document.documentElement.scrollHeight},"*"); };
+  addEventListener("load",post);
+  document.addEventListener("toggle",function(){ setTimeout(post,60); },true);
+  if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
+})();
+</script>
+</body>
+</html>

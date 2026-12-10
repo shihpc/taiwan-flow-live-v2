@@ -1657,6 +1657,200 @@ export async function runEvening(env, tp, fetchFn = fetch, opts = {}) {
   return out;
 }
 
+// ---- 三報 LINE 文字摘要：午報／晚報出刊後推一則文字＋連結（2026-12-10 使用者裁定；規格 docs/report-push.md）----
+// 來源＝taiwan-stock-news raw main 的 daily-noon.html／daily-evening.html（頁面結構由該 repo 的守門測試固定）。
+// 裁定：文字摘要＋連結；放期指價位（夜盤／日盤／停損原文），個股只列名單；末行固定標示句。
+// 掛載點：午報在哨兵班（台北 17:00–22:55 每 5 分）、晚報在晚場班（21:00–23:55 每 5 分），不新增 cron；休市日兩班本來就不跑。
+// 只走 LINE、不走 sendAlert。去重鍵 alerted:<今日>:report-<kind>，推送成功才寫；刊頭日期不是今日一律不推（等下一輪）。
+// 解析不到的段落直接省略；連傾向與策略都解析不到時仍推「已出刊＋連結」，不因版式小變動而整則消失。
+export const REPORT_PUSH = {
+  noon:    { file: "daily-noon.html",    title: "每日午報", tab: "noon",    after: 17 * 60 + 10, until: 20 * 60 + 55, view: "sec-bias" },
+  evening: { file: "daily-evening.html", title: "每日晚報", tab: "evening", after: 21 * 60 + 45, until: 23 * 60 + 55, view: "sec-view" },
+};
+export const REPORT_RAW_BASE = "https://raw.githubusercontent.com/shihpc/taiwan-stock-news/main/";
+const REPORT_SITE = "https://shihpc.github.io/taiwan-stock-news/";
+const REPORT_LABEL = "AI 研判，未經回測，非保證";
+const REPORT_ALERTED_TTL = 2 * 86400;
+const REPORT_LINE_MAX = 90;      // 每列策略文字上限（字）
+const REPORT_TEXT_MAX = 1800;    // 整則上限（字）
+const REPORT_HTML_MAX = 400000;  // 頁面大小上限（字元），超過視為異常不解析
+const RP_ENT = { amp: "&", lt: "<", gt: ">", nbsp: " ", quot: '"', minus: "−", ndash: "–", mdash: "—" };
+export function rpText(h) {
+  return String(h == null ? "" : h).replace(/<[^>]*>/g, " ")
+    .replace(/&(#\d+|#x[0-9a-fA-F]+|[a-z]+);/g, (m, e) => {
+      if (e[0] !== "#") return Object.hasOwn(RP_ENT, e) ? RP_ENT[e] : " ";
+      const n = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return n > 31 && n < 0x10000 && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCharCode(n) : " ";
+    }).replace(/\s+/g, " ").trim();
+}
+const rpClip = (t, n) => { const a = Array.from(t); return a.length > n ? a.slice(0, n - 1).join("") + "…" : t; };
+function rpSection(html, id) {
+  const m = new RegExp(`<section[^>]*\\bid="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(html);
+  return m ? m[1] : "";
+}
+function rpRows(tableHtml) {
+  const rows = [];
+  for (const m of tableHtml.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g))
+    rows.push([...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => rpText(c[1])));
+  return rows;
+}
+// HTML → 結構化摘要。刊頭日期解析不到回 null；檔案內容不是該報的版式回 { wrong: true }（呼叫端都不推、不寫鍵）。
+// 原則：寧可省略、不可張冠李戴——多空以 class 的 long／short 判定且須恰各一；法人欄以表頭文字找欄；個股名單以小標題定位。
+export function parseReport(html, kind) {
+  const cfg = REPORT_PUSH[kind];
+  if (!cfg || typeof html !== "string" || !html || html.length > REPORT_HTML_MAX) return null;
+  const cur = html.replace(/<!--[\s\S]*?-->/g, "").split(/<section[^>]*\bid="archive"|<h2[^>]*>\s*歷史存檔/)[0];   // 去註解；只看當期
+  const dl = /<p class="dateline[^"]*">([\s\S]*?)<\/p>/.exec(cur);
+  const dlText = dl ? rpText(dl[1]) : "";
+  const dm = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(dlText);
+  if (!dm) return null;
+  const date = `${dm[1]}-${dm[2].padStart(2, "0")}-${dm[3].padStart(2, "0")}`;
+  const md = `${Number(dm[2])}/${Number(dm[3])}`;
+  const has = (id) => new RegExp(`<section[^>]*\\bid="${id}"`).test(cur);
+  // 版式身分：晚報必有 sec-view＋sec-picks；午報必有 sec-bias 且沒有 sec-picks（防止檔案被寫成另一報的版式時照推）
+  if (kind === "evening" ? !(has("sec-view") && has("sec-picks")) : !(has("sec-bias") && !has("sec-picks"))) return { wrong: true, date };
+  const em = /第\s*(\d{1,4})\s*期/.exec(dlText);
+  const view = rpSection(cur, cfg.view);
+  const bm = /<p class="bias[^"]*">\s*<span class="tg[^"]*">\s*([^<]{1,12}?)\s*<\/span>/.exec(view);
+  // 相對午報只收固定句型（維持／由 X 調整為 Y），其餘不採用
+  const rm = kind === "evening" ? /相對午報\s*[：:]\s*(維持|由\s?[^\s。；;，,（(]{1,6}\s?調整為\s?[^\s。；;，,（(]{1,6})/.exec(rpText(view.replace(/<\/(?:b|strong)>/g, " "))) : null;
+  // 期指策略：每個 .side 以 tg 的 long／short 判定多空；不是恰好多、空各一 → plan=null（文字改寫「見全文」）
+  const sides = [];
+  for (const blk of rpSection(cur, "sec-plan").split(/<div class="side\b[^"]*">/).slice(1)) {
+    const nm = /<span class="tg[^"]*\b(long|short)\b[^"]*">\s*([^<]{0,8})/.exec(blk);
+    // class 與文字須相符（long 配「多」、short 配「空」），否則視為認不出
+    if (!nm || !nm[2].includes(nm[1] === "long" ? "多" : "空") || nm[2].includes(nm[1] === "long" ? "空" : "多")) { sides.push(null); continue; }
+    const side = { dir: nm[1], name: nm[1] === "long" ? "多單" : "空單", night: null, day: null, stop: null };
+    for (const li of blk.matchAll(/<li[^>]*>\s*<(?:b|strong)>\s*(夜盤|日盤|停損)(?:[：:（(／/\s][^<]{0,20})?<\/(?:b|strong)>([\s\S]*?)<\/li>/g)) {
+      const t = rpText(li[2]).replace(/^（[^）]*）/, "").replace(/^[：:]\s*/, "");
+      const k = li[1] === "夜盤" ? "night" : li[1] === "日盤" ? "day" : "stop";
+      if (t && side[k] === null) side[k] = rpClip(t, REPORT_LINE_MAX);
+    }
+    sides.push(side);
+  }
+  const planOk = sides.length === 2 && sides.every(Boolean) && sides[0].dir !== sides[1].dir;
+  const plan = planOk ? (sides[0].dir === "long" ? sides : [sides[1], sides[0]]) : null;   // 固定多單在前
+  // 法人：以表頭文字找欄（午報「初值」或當日 M/D；晚報「終值」；期貨與籌碼表找當日 M/D），找不到就省略
+  const NUM = /^[+−-]?[\d,]+(\.\d+)?$/;
+  const tables = (secHtml) => [...secHtml.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].map((m) => rpRows(m[1]));
+  // 逐張表處理：目標列須在該表恰好一列，欄須在該表表頭恰好一欄符合（colTests 依序嘗試），否則省略。回 {v, row}。
+  const cell = (tbs, colTests, rowTest) => {
+    for (const rows of tbs || []) {
+      if (!rows || rows.length < 2) continue;
+      const hit = rows.slice(1).filter((r) => r.length >= 2 && rowTest(r[0]));
+      if (!hit.length) continue;
+      if (hit.length !== 1) return null;
+      for (const ct of colTests) {
+        const cols = rows[0].map((h, i) => (i > 0 && ct(h) ? i : -1)).filter((i) => i > 0);
+        if (cols.length > 1) return null;
+        if (cols.length === 1) return hit[0].length > cols[0] && NUM.test(hit[0][cols[0]]) ? { v: hit[0][cols[0]], row: hit[0] } : null;
+      }
+      return null;
+    }
+    return null;
+  };
+  const val = (x) => (x ? x.v : null);
+  const isToday = (h) => h === md || h.startsWith(`${md} `) || h.startsWith(`${md}（`);
+  const isFtx = (x) => x.includes("外資") && x.includes("台指期");
+  const inst = { total: null, note: null, ftx: null };
+  if (kind === "noon") {
+    const tb = tables(rpSection(cur, "sec-inst"));
+    inst.total = val(cell(tb, [isToday, (h) => h.includes("初值")], (x) => x.startsWith("上市合計")));
+    inst.ftx = val(cell(tb, [isToday], isFtx));
+  } else {
+    const a = cell(tables(rpSection(cur, "sec-delta")), [(h) => h === "終值" || h.startsWith("終值（"), (h) => h.includes("終值")], (x) => x.startsWith("上市合計"));
+    inst.total = val(a);
+    if (a) inst.note = a.row.find((c) => /^(無回修|回修 [+−-]?[\d,.]+)$/.test(c)) || null;
+    inst.ftx = val(cell(tables(rpSection(cur, "sec-chips")), [isToday], isFtx));
+  }
+  // 個股名單（晚報）：以「資金流入側」「資金流出側」小標題定位其後第一張 picks 表；兩個小標題缺一就整段省略。
+  // 只有看到 colspan 的「今日無…」列才是 0 檔（空陣列）；解析不到任何一列 → null（省略該行）。每格只取「名稱（代號）」。
+  const picks = { in: null, out: null };
+  if (kind === "evening") {
+    const sec = rpSection(cur, "sec-picks");
+    const hi = sec.search(/<h3[^>]*>\s*資金流入側/), ho = sec.search(/<h3[^>]*>\s*資金流出側/);
+    if (hi >= 0 && ho > hi) {
+      const list = (part) => {
+        const t = /<table class="[^"]*\bpicks\b[^"]*">([\s\S]*?)<\/table>/.exec(part);
+        if (!t) return null;
+        const out = [];
+        // 資料列＝≥2 格的列（表頭列的 th 不含代號，另行排除）；任何一列解析不出「名稱（代號）」→ 整側省略（不可少一檔卻看似完整）
+        for (const r of rpRows(t[1].replace(/<thead[\s\S]*?<\/thead>/, "").replace(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*?<th\b[\s\S]*?<\/tr>/g, ""))) {
+          if (r.length < 2) continue;
+          const m = /^(.{1,14}?)\s*（\s*([0-9A-Z]{4,6})\s*）/.exec(r[0]);
+          if (!m) return null;
+          out.push(`${m[1].trim()}（${m[2]}）`);
+        }
+        if (out.length) return out.slice(0, 12);
+        return /<td[^>]*\bcolspan=[^>]*>[^<]*今日無/.test(t[1]) ? [] : null;   // 沒有任何資料列時，才採用「今日無」列
+      };
+      picks.in = list(sec.slice(hi, ho));
+      picks.out = list(sec.slice(ho));
+    }
+  }
+  return { kind, date, edition: em ? Number(em[1]) : null, bias: bm ? rpText(bm[1]) : null,
+    rel: rm ? rm[1].trim() : null, plan, planSeen: sides.length > 0, inst, picks };
+}
+export function reportText(p, kind) {
+  const cfg = REPORT_PUSH[kind];
+  const md = `${Number(p.date.slice(5, 7))}/${Number(p.date.slice(8, 10))}`;
+  const L = [`【${cfg.title} ${md}${p.edition ? ` · 第 ${p.edition} 期` : ""}】`];
+  if (p.bias) L.push(`整體傾向：${p.bias}${p.rel ? `（相對午報：${p.rel}）` : ""}`);
+  if (p.plan) {
+    for (const s of p.plan) {
+      if (!s.night && !s.day && !s.stop) { L.push(`▍${s.name}：見全文`); continue; }
+      L.push(`▍${s.name}`);
+      if (s.night) L.push(`夜盤：${s.night}`);
+      if (s.day) L.push(`日盤：${s.day}`);
+      L.push(`停損：${s.stop || "見全文"}`);
+    }
+  } else if (p.planSeen) L.push("期指策略：見全文");
+  const ins = [];
+  if (p.inst.total) ins.push(`上市合計 ${p.inst.total} 億${p.inst.note && p.inst.note !== "無回修" ? `（${p.inst.note}）` : ""}`);
+  if (p.inst.ftx) ins.push(`外資台指期 ${p.inst.ftx} 口`);
+  if (ins.length) L.push(`法人（${kind === "noon" ? "初值" : "終值"}）：${ins.join("；")}`);
+  if (kind === "evening") {
+    if (p.picks.in) L.push(`資金流入側：${p.picks.in.length ? p.picks.in.join("、") : "今日無"}`);
+    if (p.picks.out) L.push(`資金流出側（減碼觀察）：${p.picks.out.length ? p.picks.out.join("、") : "今日無"}`);
+  }
+  if (L.length === 1) L.push("已出刊");
+  const tail = `全文：${REPORT_SITE}#tab=${cfg.tab}\n${REPORT_LABEL}`;
+  return `${rpClip(L.join("\n"), REPORT_TEXT_MAX - tail.length - 1)}\n${tail}`;
+}
+export async function pushReport(env, tp, kind, fetchFn = fetch, opts = {}) {
+  const cfg = REPORT_PUSH[kind], name = `report-${kind}`;
+  if (!cfg) return { name, skipped: "bad-kind" };
+  const nowMin = tp.hour * 60 + tp.minute;
+  if (nowMin < cfg.after) return { name, waiting: "before-window" };
+  if (nowMin > cfg.until) return { name, skipped: "after-window" };
+  if (!env.LINE_TOKEN || !env.LINE_USER_ID) return { name, skipped: "no-channel" };
+  if (!env.FLOW_KV) return { name, skipped: "no-kv" };   // 沒有去重儲存就不推（否則每 5 分一則）
+  const key = alertedKey(tp.date, name);
+  if (await env.FLOW_KV.get(key)) return { name, skipped: "already-pushed" };
+  let html = null;
+  try {
+    const r = await fetchFn(`${REPORT_RAW_BASE}${cfg.file}?d=${opts.nowMs || Date.now()}`);
+    if (!r.ok) return { name, skipped: "fetch-failed", status: r.status };
+    html = await r.text();
+  } catch (e) {
+    return { name, skipped: "fetch-failed", error: String((e && e.name) || "Error") };
+  }
+  const p = parseReport(html, kind);
+  if (!p) return { name, skipped: "unparsable" };
+  if (p.wrong) return { name, skipped: "wrong-kind", pageDate: p.date };   // 檔案不是這一報的版式：不推、不寫鍵
+  if (p.date !== tp.date) return { name, waiting: "not-today", pageDate: p.date };
+  const text = reportText(p, kind);
+  if (opts.dry) return { name, wouldPush: true, text };
+  const { url, init } = lineRequest(env.LINE_TOKEN, env.LINE_USER_ID, text);
+  let r;
+  try { r = await fetchFn(url, init); }
+  catch (e) { return { name, error: `LINE ${String((e && e.name) || "Error")}` }; }
+  if (!r || !r.ok) return { name, error: `LINE HTTP ${r && r.status}` };
+  await env.FLOW_KV.put(key, "pushed", { expirationTtl: REPORT_ALERTED_TTL });
+  await recordJob(env, tp, name, "pushed", `date=${p.date} edition=${p.edition} len=${text.length}`);
+  return { name, sent: true, edition: p.edition, len: text.length };
+}
+
 // ---- 選股二「追蹤名單」新選入通知（2026-10-19 使用者裁定）----
 // 契約正本＝postmkt 產出的 data/pick2/track.json（raw main，postmkt docs/pick2-score.md「追蹤名單」節）：
 //   {schema:1, date, tracking:[...], new_today:[{code,name,src:"auto"|"manual",score}], ...}
@@ -4805,6 +4999,8 @@ export default {
       } else if (droute.kind === "evening") {
         if (await holidaySkip("evening")) return;   // 整條晚場鏈（pm summary／diag／mktbal／aetf2／圖卡渲染與推播）
         ctx.waitUntil(runEvening(env, tp).catch((e) => console.log("evening:", e && e.message)));
+        // 晚報 LINE 文字摘要（docs/report-push.md）：與 runEvening 各自獨立，互不影響
+        ctx.waitUntil(pushReport(env, tp, "evening").catch((e) => console.log("report-evening:", e && e.name)));
       } else if (droute.kind === "health") {
         // 健檢班：不 dispatch、只盤點產物，缺件告警（失敗只 log，絕不影響其他班）
         // 國定假日帶 marketClosed：只留 HEALTH_NON_TW（美股／低頻班／news／morning，見 runHealthCheck 上方註解）；平日呼叫式不變
@@ -4852,6 +5048,8 @@ export default {
       // 國定假日比照週末：不探測 FinMind、不 dispatch、不寫 sentinel:<date>:* KV、不告警
       if (await holidaySkip("sentinel")) return;
       ctx.waitUntil(runSentinel(env, tp).catch((e) => console.log("sentinel:", e && e.message)));
+      // 午報 LINE 文字摘要（docs/report-push.md）：借哨兵班的喚醒（17:00–22:55 每 5 分），與哨兵本身互不影響
+      ctx.waitUntil(pushReport(env, tp, "noon").catch((e) => console.log("report-noon:", e && e.name)));
       return;
     }
     // ★ 國定假日：frame／runAlerts／flow:last 全部不跑（比照週末——frame cron dow 2-6 本來就不在週末醒）。

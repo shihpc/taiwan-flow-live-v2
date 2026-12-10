@@ -69,7 +69,7 @@
 
 ## 佈局
 
-- `src/` Python builder；`worker/` Cloudflare Worker（`src/index.js` 單檔＋`wrangler.toml`＋`test/*.mjs` 31 支）；`data/` 產出 JSON（姊妹站上游）；`backtest/`；`tools/`；`tests/`；`docs/`。
+- `src/` Python builder；`worker/` Cloudflare Worker（`src/index.js` 單檔＋`wrangler.toml`＋`test/*.mjs` 32 支）；`data/` 產出 JSON（姊妹站上游）；`backtest/`；`tools/`；`tests/`；`docs/`。
 - `.github/workflows/` 17 支。帶 cron 12 支：9 支排程 builder（aetf／baseline／cards／daysummary／intraday／lastweek／meta／morning／us，多為 Worker 主觸發的兜底）＋`backtest-regen.yml`（每月 1 日）＋`holidays.yml`（每週日台北 10:17 → `data/twse_holidays.json`）＋`reconcile.yml`（台北週二~六 07:37 延後對帳）；後兩支只有 GH cron。無 cron 5 支：`backtest.yml`、`canon.yml`、`pages.yml`、`worker-deploy.yml`、`measure-live-swr.yml`（只有 `workflow_dispatch`）。
 - **notify-failure**（`.github/actions/notify-failure/action.yml`，與 `claude-harness/templates/notify-failure/action.yml` 逐字相同）：16 支都裝（job 末步＋`if: failure() || cancelled()`＋`pipeline: v2-<name>`，頂層 `permissions` 含 `issues: write`）。唯一例外 `measure-live-swr.yml`（刻意不掛）。
 - **`backtest.yml` 隱含依賴**：解析 `docs/line-cards-spec.md` §3.1 表格，要求恰 6 列 5 欄、末欄為 `backtest/report_sorting.md` 的一級節代號（M1/M3/M4/S1/S2/S3）；改表會長紅。
@@ -99,6 +99,7 @@
     契約正本 postmkt `docs/tech-levels.md` §7），資料日須恰為前一交易日（`export function levelsFresh`）；只看 3 種方法以上的帶（`lv_min_kinds`）、每個帶看上下緣、上漲下跌一併
     （`export function detectLevelEvents`），同邊同向當日一次。訊息只寫事實、不加註未回測標示（使用者裁定）。
     事件①（5 分急漲急跌）預設關，KV `alerts:cfg` 的 `idx5_on` 可恢復；事件②不變。測試 `test/alerts.mjs`。
+- 三報 LINE 摘要 `pushReport`：`docs/report-push.md`。
 - `news`：每日（含週末）06:07–22:07 每小時 :07 → `taiwan-stock-news/build-news.yml`。
 - `morning`：平日 06:47 → 本 repo `morning.yml`（`dispatchMorning`，`const MORNING_REPO`）。
 - `iching` → `taiwan-stock-iching/daily.yml`（`dispatchIching`；該 repo 無 GH cron 兜底；`export function ichingSlot` 分 am／trial／pm）：pm＝`ICHING_CRON` 台北 22:30／23:30 週一~五；am＝`ICHING_AM_CRON`（`"10 23 * * 2-6"`）台北 07:10 週二~六；trial＝`ICHING_TRIAL_CRON`（`"15,45 0 * * 3-7"`）台北 08:15／08:45 週二~六。告警 tag 三班分開（`iching-dispatch-err`／`iching-am-…`／`iching-trial-…`）。測試 `test/iching.mjs`。
