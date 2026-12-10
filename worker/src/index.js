@@ -1657,6 +1657,153 @@ export async function runEvening(env, tp, fetchFn = fetch, opts = {}) {
   return out;
 }
 
+// ---- 三報 LINE 文字摘要：午報／晚報出刊後推一則文字＋連結（2026-12-10 使用者裁定；規格 docs/report-push.md）----
+// 來源＝taiwan-stock-news raw main 的 daily-noon.html／daily-evening.html（頁面結構由該 repo 的守門測試固定）。
+// 裁定：文字摘要＋連結；放期指價位（夜盤／日盤／停損原文），個股只列名單；末行固定標示句。
+// 掛載點：午報在哨兵班（台北 17:00–22:55 每 5 分）、晚報在晚場班（21:00–23:55 每 5 分），不新增 cron；休市日兩班本來就不跑。
+// 只走 LINE、不走 sendAlert。去重鍵 alerted:<今日>:report-<kind>，推送成功才寫；刊頭日期不是今日一律不推（等下一輪）。
+// 解析不到的段落直接省略；連傾向與策略都解析不到時仍推「已出刊＋連結」，不因版式小變動而整則消失。
+export const REPORT_PUSH = {
+  noon:    { file: "daily-noon.html",    title: "每日午報", tab: "noon",    after: 17 * 60 + 10, until: 20 * 60 + 55, view: "sec-bias" },
+  evening: { file: "daily-evening.html", title: "每日晚報", tab: "evening", after: 21 * 60 + 45, until: 23 * 60 + 55, view: "sec-view" },
+};
+export const REPORT_RAW_BASE = "https://raw.githubusercontent.com/shihpc/taiwan-stock-news/main/";
+const REPORT_SITE = "https://shihpc.github.io/taiwan-stock-news/";
+const REPORT_LABEL = "AI 研判，未經回測，非保證";
+const REPORT_ALERTED_TTL = 2 * 86400;
+const REPORT_LINE_MAX = 90;      // 每列策略文字上限（字）
+const REPORT_TEXT_MAX = 1800;    // 整則上限（字）
+const REPORT_HTML_MAX = 400000;  // 頁面大小上限（字元），超過視為異常不解析
+const RP_ENT = { amp: "&", lt: "<", gt: ">", nbsp: " ", quot: '"', minus: "−", ndash: "–", mdash: "—" };
+export function rpText(h) {
+  return String(h == null ? "" : h).replace(/<[^>]*>/g, " ")
+    .replace(/&(#\d+|#x[0-9a-fA-F]+|[a-z]+);/g, (m, e) => {
+      if (e[0] !== "#") return Object.hasOwn(RP_ENT, e) ? RP_ENT[e] : " ";
+      const n = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return n > 31 && n < 0x10000 && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCharCode(n) : " ";
+    }).replace(/\s+/g, " ").trim();
+}
+const rpClip = (t, n) => { const a = Array.from(t); return a.length > n ? a.slice(0, n - 1).join("") + "…" : t; };
+function rpSection(html, id) {
+  const m = new RegExp(`<section[^>]*\\bid="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(html);
+  return m ? m[1] : "";
+}
+function rpRows(tableHtml) {
+  const rows = [];
+  for (const m of tableHtml.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g))
+    rows.push([...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => rpText(c[1])));
+  return rows;
+}
+// HTML → 結構化摘要；刊頭日期解析不到回 null（呼叫端不推）。其餘欄位解析不到就是 null／空陣列。
+export function parseReport(html, kind) {
+  const cfg = REPORT_PUSH[kind];
+  if (!cfg || typeof html !== "string" || !html || html.length > REPORT_HTML_MAX) return null;
+  const cur = html.split(/<section[^>]*\bid="archive"|<h2[^>]*>\s*歷史存檔/)[0];   // 只看當期，不讀歷史存檔
+  const dl = /<p class="dateline">([\s\S]*?)<\/p>/.exec(cur);
+  const dm = dl && /(\d{4}) 年 (\d{1,2}) 月 (\d{1,2}) 日/.exec(dl[1]);
+  if (!dm) return null;
+  const date = `${dm[1]}-${dm[2].padStart(2, "0")}-${dm[3].padStart(2, "0")}`;
+  const em = /第 (\d{1,4}) 期/.exec(rpText(dl[1]));
+  const view = rpSection(cur, cfg.view);
+  const bm = /<p class="bias">\s*<span class="tg[^"]*">([^<]{1,12})<\/span>/.exec(view);
+  const rm = kind === "evening" ? /<b>\s*相對午報：([^<]{1,60})<\/b>/.exec(view) : null;
+  const sides = [];
+  for (const blk of rpSection(cur, "sec-plan").split(/<div class="side">/).slice(1)) {
+    const nm = /<span class="tg (?:long|short)">([^<]{1,6})<\/span>/.exec(blk);
+    if (!nm) continue;
+    const side = { name: rpText(nm[1]), night: null, day: null, stop: null };
+    for (const li of blk.matchAll(/<li>\s*<b>(夜盤|日盤|停損)<\/b>([\s\S]*?)<\/li>/g)) {
+      const t = rpText(li[2]).replace(/^（[^）]*）/, "").replace(/^[：:]\s*/, "");
+      const k = li[1] === "夜盤" ? "night" : li[1] === "日盤" ? "day" : "stop";
+      if (t && side[k] === null) side[k] = rpClip(t, REPORT_LINE_MAX);
+    }
+    sides.push(side);
+  }
+  const inst = { total: null, note: null, ftx: null };
+  const pick = (rows, test) => rows.find((r) => r.length >= 2 && test(r[0]));
+  if (kind === "noon") {
+    const tb = [...rpSection(cur, "sec-inst").matchAll(/<table class="pos inst">([\s\S]*?)<\/table>/g)].map((m) => rpRows(m[1]));
+    const a = tb[0] && pick(tb[0], (x) => x.startsWith("上市合計"));
+    const b = tb[1] && pick(tb[1], (x) => x.includes("外資") && x.includes("台指期"));
+    if (a) inst.total = a[1];
+    if (b) inst.ftx = b[1];
+  } else {
+    const a = pick(rpRows(rpSection(cur, "sec-delta")), (x) => x.startsWith("上市合計"));
+    const b = pick(rpRows(rpSection(cur, "sec-chips")), (x) => x.includes("外資") && x.includes("台指期"));
+    if (a && a.length >= 3) { inst.total = a[2]; inst.note = a[3] || null; }
+    if (b) inst.ftx = b[1];
+  }
+  const NUM = /^[+−-]?[\d,]+(\.\d+)?$/;
+  for (const k of ["total", "ftx"]) if (inst[k] !== null && !NUM.test(inst[k])) inst[k] = null;
+  if (inst.note !== null) inst.note = /^(無回修|回修 [+−-]?[\d,.]+)$/.test(inst.note) ? inst.note : null;
+  const picks = { in: null, out: null };
+  if (kind === "evening") {
+    const tabs = [...rpSection(cur, "sec-picks").matchAll(/<table class="pos picks">([\s\S]*?)<\/table>/g)];
+    ["in", "out"].forEach((k, i) => {
+      if (!tabs[i]) return;
+      const body = tabs[i][1].split(/<\/thead>/)[1] || "";
+      picks[k] = rpRows(body).filter((r) => r.length === 4).map((r) => rpClip(r[0].replace(/\s*（\s*/g, "（").replace(/\s*）/g, "）"), 20)).slice(0, 12);
+    });
+  }
+  return { kind, date, edition: em ? Number(em[1]) : null, bias: bm ? rpText(bm[1]) : null,
+    rel: rm ? rpText(rm[1]).replace(/[。.]$/, "") : null, sides, inst, picks };
+}
+export function reportText(p, kind) {
+  const cfg = REPORT_PUSH[kind];
+  const md = `${Number(p.date.slice(5, 7))}/${Number(p.date.slice(8, 10))}`;
+  const L = [`【${cfg.title} ${md}${p.edition ? ` · 第 ${p.edition} 期` : ""}】`];
+  if (p.bias) L.push(`整體傾向：${p.bias}${p.rel ? `（相對午報：${p.rel}）` : ""}`);
+  for (const s of p.sides) {
+    if (!s.night && !s.day && !s.stop) continue;
+    L.push(`▍${s.name}`);
+    if (s.night) L.push(`夜盤：${s.night}`);
+    if (s.day) L.push(`日盤：${s.day}`);
+    if (s.stop) L.push(`停損：${s.stop}`);
+  }
+  const ins = [];
+  if (p.inst.total) ins.push(`上市合計 ${p.inst.total} 億${p.inst.note && p.inst.note !== "無回修" ? `（${p.inst.note}）` : ""}`);
+  if (p.inst.ftx) ins.push(`外資台指期 ${p.inst.ftx} 口`);
+  if (ins.length) L.push(`法人（${kind === "noon" ? "初值" : "終值"}）：${ins.join("；")}`);
+  if (kind === "evening") {
+    if (p.picks.in) L.push(`資金流入側：${p.picks.in.length ? p.picks.in.join("、") : "今日無"}`);
+    if (p.picks.out) L.push(`資金流出側（減碼觀察）：${p.picks.out.length ? p.picks.out.join("、") : "今日無"}`);
+  }
+  if (L.length === 1) L.push("已出刊");
+  const tail = `全文：${REPORT_SITE}#tab=${cfg.tab}\n${REPORT_LABEL}`;
+  return `${rpClip(L.join("\n"), REPORT_TEXT_MAX - tail.length - 1)}\n${tail}`;
+}
+export async function pushReport(env, tp, kind, fetchFn = fetch, opts = {}) {
+  const cfg = REPORT_PUSH[kind], name = `report-${kind}`;
+  if (!cfg) return { name, skipped: "bad-kind" };
+  const nowMin = tp.hour * 60 + tp.minute;
+  if (nowMin < cfg.after) return { name, waiting: "before-window" };
+  if (nowMin > cfg.until) return { name, skipped: "after-window" };
+  if (!env.LINE_TOKEN || !env.LINE_USER_ID) return { name, skipped: "no-channel" };
+  const key = alertedKey(tp.date, name);
+  if (env.FLOW_KV && await env.FLOW_KV.get(key)) return { name, skipped: "already-pushed" };
+  let html = null;
+  try {
+    const r = await fetchFn(`${REPORT_RAW_BASE}${cfg.file}?d=${opts.nowMs || Date.now()}`);
+    if (!r.ok) return { name, skipped: "fetch-failed", status: r.status };
+    html = await r.text();
+  } catch (e) {
+    return { name, skipped: "fetch-failed", error: String((e && e.name) || "Error") };
+  }
+  const p = parseReport(html, kind);
+  if (!p) return { name, skipped: "unparsable" };
+  if (p.date !== tp.date) return { name, waiting: "not-today", pageDate: p.date };
+  const text = reportText(p, kind);
+  if (opts.dry) return { name, wouldPush: true, text };
+  const { url, init } = lineRequest(env.LINE_TOKEN, env.LINE_USER_ID, text);
+  let r;
+  try { r = await fetchFn(url, init); }
+  catch (e) { return { name, error: `LINE ${String((e && e.name) || "Error")}` }; }
+  if (!r || !r.ok) return { name, error: `LINE HTTP ${r && r.status}` };
+  if (env.FLOW_KV) await env.FLOW_KV.put(key, "pushed", { expirationTtl: REPORT_ALERTED_TTL });
+  await recordJob(env, tp, name, "pushed", `date=${p.date} edition=${p.edition} len=${text.length}`);
+  return { name, sent: true, edition: p.edition, len: text.length };
+}
+
 // ---- 選股二「追蹤名單」新選入通知（2026-10-19 使用者裁定）----
 // 契約正本＝postmkt 產出的 data/pick2/track.json（raw main，postmkt docs/pick2-score.md「追蹤名單」節）：
 //   {schema:1, date, tracking:[...], new_today:[{code,name,src:"auto"|"manual",score}], ...}
@@ -4805,6 +4952,8 @@ export default {
       } else if (droute.kind === "evening") {
         if (await holidaySkip("evening")) return;   // 整條晚場鏈（pm summary／diag／mktbal／aetf2／圖卡渲染與推播）
         ctx.waitUntil(runEvening(env, tp).catch((e) => console.log("evening:", e && e.message)));
+        // 晚報 LINE 文字摘要（docs/report-push.md）：與 runEvening 各自獨立，互不影響
+        ctx.waitUntil(pushReport(env, tp, "evening").catch((e) => console.log("report-evening:", e && e.name)));
       } else if (droute.kind === "health") {
         // 健檢班：不 dispatch、只盤點產物，缺件告警（失敗只 log，絕不影響其他班）
         // 國定假日帶 marketClosed：只留 HEALTH_NON_TW（美股／低頻班／news／morning，見 runHealthCheck 上方註解）；平日呼叫式不變
@@ -4852,6 +5001,8 @@ export default {
       // 國定假日比照週末：不探測 FinMind、不 dispatch、不寫 sentinel:<date>:* KV、不告警
       if (await holidaySkip("sentinel")) return;
       ctx.waitUntil(runSentinel(env, tp).catch((e) => console.log("sentinel:", e && e.message)));
+      // 午報 LINE 文字摘要（docs/report-push.md）：借哨兵班的喚醒（17:00–22:55 每 5 分），與哨兵本身互不影響
+      ctx.waitUntil(pushReport(env, tp, "noon").catch((e) => console.log("report-noon:", e && e.name)));
       return;
     }
     // ★ 國定假日：frame／runAlerts／flow:last 全部不跑（比照週末——frame cron dow 2-6 本來就不在週末醒）。
