@@ -105,7 +105,7 @@ postmkt `.github/workflows/revenue.yml`（月營收 Beat／Miss，規格 `postmk
 2. 同分撞點：一年逐分鐘展開，新 cron 與其餘 22 條同分 0 次（結果記於 CLAUDE.md）。
 3. 對跑 `origin/main`：其餘 22 條 cron 的 `dispatchRoleForCron`／`backupPipelineForCron`、`scheduledRole`（一年逐分鐘）、其餘 7 條 pipeline 的設定與 `runBackup` 行為差異 0。
 4. 上線後（**本批未做，需 push＋`worker-deploy` 成功後**）：`GET /backup?name=revenue`（dry）在台北 1–11 日回 `wouldDispatch:true`、12 日起回 `out-of-window`；
-   台北 2027-01-01 07:13 起 `/jobs` 可見 `revenue` `fired#1`，並在 postmkt 有對應的 workflow_dispatch run。
+   若 2026-12-10 晚間部署，台北 2026-12-11 07:13 起 `/jobs` 可見 `revenue` `fired#1`，並在 postmkt 有對應的 workflow_dispatch run。
 
 ### 6.4 實作結果（2026-12-10，本機，未 push）
 
