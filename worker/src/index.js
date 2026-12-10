@@ -2097,7 +2097,8 @@ const ALERTS_LOG_KEY = "alerts:log";
 const ALERTS_CFG_KEY = "alerts:cfg";
 // idx5_on：事件①（5 分急漲急跌）開關，2026-12-09 起預設關（使用者裁定改為事件③點位穿越）；要恢復＝KV alerts:cfg 加 "idx5_on":true。
 // lv_on：事件③開關，預設開。
-const ALERTS_DEFAULT_CFG = { idx5: 40, subpp: 3, idx5_on: false, lv_on: true };
+// lv_min_kinds：事件③只看「方法種類數 ≥ 此值」的帶（使用者 2026-12-10 裁定 3）。
+const ALERTS_DEFAULT_CFG = { idx5: 40, subpp: 3, idx5_on: false, lv_on: true, lv_min_kinds: 3 };
 const ALERTS_DEDUP_MIN = 30;
 
 // 事件①：加權指數 5 分變動（純函式；series = [{t,amt,idx,chg}...]，hm = 當前分鐘）
@@ -2163,7 +2164,8 @@ export function levelsFresh(lv, today, cal) {
 // 純函式：series＝[{t,idx}...]、hm＝當前分鐘、lv＝parseLevels 結果。
 // 參考點＝本分鐘之前最後一個有指數的點；當日第一點則以點位檔的前收為參考（開盤跳空越過也算穿越）。
 // 向下穿越＝參考點 ≥ 邊 且 現值 < 邊；向上穿越＝參考點 ≤ 邊 且 現值 > 邊。每個帶看下緣與上緣（單一價位只有一個邊）。
-export function detectLevelEvents(series, hm, lv) {
+// minKinds：只看方法種類數 ≥ 此值的帶（預設 1＝全部；runAlerts 傳 cfg.lv_min_kinds）。
+export function detectLevelEvents(series, hm, lv, minKinds = 1) {
   const arr = series || [];
   if (!arr.length || !lv) return [];
   const nowP = arr[arr.length - 1];
@@ -2173,6 +2175,7 @@ export function detectLevelEvents(series, hm, lv) {
   const refIdx = ref ? ref.idx : lv.close, refTxt = ref ? `${ref.t} ${ref.idx}` : `前收 ${lv.close}`;
   const out = [], seen = new Set();   // 兩個帶共用同一個邊（四捨五入後同價）時只報一次
   for (const z of lv.zones) {
+    if (!(z.kinds >= minKinds)) continue;
     const single = z.lo === z.hi;
     for (const [edge, nm] of single ? [[z.lo, ""]] : [[z.lo, "下緣"], [z.hi, "上緣"]]) {
       const dn = refIdx >= edge && nowP.idx < edge, up = refIdx <= edge && nowP.idx > edge;
@@ -2182,11 +2185,26 @@ export function detectLevelEvents(series, hm, lv) {
       seen.add(id);
       const how = `${z.kinds} 種方法${z.kinds === 1 && z.names[0] ? `：${z.names[0]}` : ""}`;
       const where = single ? `${LV_SIDE[z.side]}價位` : `${LV_SIDE[z.side]}帶 ${lvFmt(z.lo)}–${lvFmt(z.hi)} ${nm}`;
-      out.push({ id, once: true,
+      out.push({ id, once: true, lvx: { dir: dn ? "dn" : "up", edge, span: `${refTxt} → ${nowP.t} ${nowP.idx}` },
         msg: `加權指數向${dn ? "下" : "上"}穿越 ${lvFmt(edge)}（${where}，${how}）：${refTxt} → ${nowP.t} ${nowP.idx}` });
     }
   }
   return out;
+}
+// 送出用的文字行：同一分鐘、同方向有 2 個以上點位穿越（例如開盤跳空）時併成一行，其餘事件各一行。
+// 只影響送出的文字；log 仍逐邊各記一筆（當日一次的去重靠它）。
+export function alertLines(events, hm) {
+  const lines = [], done = new Set();
+  for (const e of events) {
+    if (done.has(e)) continue;
+    const grp = e.lvx ? events.filter((x) => x.lvx && x.lvx.dir === e.lvx.dir && x.lvx.span === e.lvx.span) : [e];
+    grp.forEach((x) => done.add(x));
+    if (grp.length < 2) { lines.push(`[台股提醒 ${hm}] ${e.msg}`); continue; }
+    const up = e.lvx.dir === "up";
+    const edges = grp.map((x) => x.lvx.edge).sort((a, b) => (up ? a - b : b - a));   // 依穿越順序
+    lines.push(`[台股提醒 ${hm}] 加權指數向${up ? "上" : "下"}穿越 ${edges.length} 個邊：${edges.map(lvFmt).join("／")}（${e.lvx.span}）`);
+  }
+  return lines;
 }
 // 事件②：連湧次產業近30分佔比 − 全日佔比 ≥ subpp（純函式）
 // cur/old = frame 物件 {code:[累計額,價], _ts, _stale?}；cl = classify map；surge = 連湧清單
@@ -3478,11 +3496,11 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
       const lv = parseLevels(await fetchJSON(LEVELS_URL, 600));
       const { cal } = await holidayCalCached();
       if (!lv) throw new Error("levels shape");
-      if (levelsFresh(lv, d, cal)) { levelsMemo = { day: d, lv }; events = events.concat(detectLevelEvents(series, hm, lv)); }
+      if (levelsFresh(lv, d, cal)) { levelsMemo = { day: d, lv }; events = events.concat(detectLevelEvents(series, hm, lv, cfg.lv_min_kinds)); }
       else lvNote = `資料日 ${lv.date}，應為前一交易日`;
     } catch (e) {
       console.log("alerts levels:", e && e.name);
-      if (levelsMemo && levelsMemo.day === d) events = events.concat(detectLevelEvents(series, hm, levelsMemo.lv));   // 沿用今日稍早成功的那份
+      if (levelsMemo && levelsMemo.day === d) events = events.concat(detectLevelEvents(series, hm, levelsMemo.lv, cfg.lv_min_kinds));   // 沿用今日稍早成功的那份
       else if (tp.minute === 5 && (tp.hour === 9 || tp.hour === 10)) lvNote = "讀取失敗或格式不符";
     }
     if (lvNote) events.push({ id: `lv-stale:${d}`, once: true, msg: `技術點位檔未就緒（${lvNote}），今日點位穿越提醒可能不會送出` });
@@ -3519,7 +3537,7 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
   if (!fresh.length) return { events: 0, deduped: events.length };
   let sent = false;
   try {
-    const r = await sendAlert(env, fresh.map((e) => `[台股提醒 ${hm}] ${e.msg}`).join("\n").slice(0, ALERT_TEXT_MAX), fetchFn);
+    const r = await sendAlert(env, alertLines(fresh, hm).join("\n").slice(0, ALERT_TEXT_MAX), fetchFn);
     sent = r.sent;
   } catch (e) { console.log("alerts send:", e && e.message); }
   const ev = logObj.ev.concat(fresh.map((e) => ({ ts: nowMs, id: e.id, msg: e.msg, sent: sent ? 1 : 0 })));

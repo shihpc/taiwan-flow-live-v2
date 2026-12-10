@@ -1,7 +1,7 @@
 // 第九期：離線提醒——事件判定/去重/通道 離線單元測試（無需 token，mock KV/fetch）
 // 執行：cd worker && node test/alerts.mjs
 import { detectIdxEvent, detectSubEvents, dedupAlerts, webhookRequest, sendAlert, runAlerts,
-  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo } from "../src/index.js";
+  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo, alertLines } from "../src/index.js";
 
 let pass = 0, fail = 0;
 function chk(name, ok, detail) {
@@ -262,6 +262,35 @@ const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX
   chk("空 series／無點位不炸", detectLevelEvents([], "10:06", lv).length === 0 && detectLevelEvents(mk([["10:06", 1]]), "10:06", null).length === 0);
 }
 
+// ---- 事件③調整（2026-12-10 裁定）：方法數門檻、同分鐘同方向併成一行 ----
+{
+  const lv = parseLevels(LV_DOC);
+  const mk = (pts) => pts.map(([t, idx]) => ({ t, amt: 1, idx, chg: null }));
+  const ids = (ev) => ev.map((e) => e.id).join(",");
+  // 門檻 3：1 種方法的 37,000 與 2 種方法的 38,900–39,100 不看
+  chk("門檻 3：單一方法價位不通知", detectLevelEvents(mk([["12:30", 37001], ["12:31", 36990]]), "12:31", lv, 3).length === 0);
+  chk("門檻 3：2 種方法的帶不通知", detectLevelEvents(mk([["09:30", 38950], ["09:31", 38890]]), "09:31", lv, 3).length === 0);
+  chk("門檻 3：6 種方法的帶照常", ids(detectLevelEvents(mk([["10:05", 38700], ["10:06", 38650]]), "10:06", lv, 3)) === "lv:2026-12-08:dn:38660");
+  chk("門檻 3：恰 3 種方法的帶照常", ids(detectLevelEvents(mk([["11:00", 39490], ["11:01", 39510]]), "11:01", lv, 3)) === "lv:2026-12-08:up:39500");
+  chk("門檻 2：2 種方法的帶通知", detectLevelEvents(mk([["09:30", 38950], ["09:31", 38890]]), "09:31", lv, 2).length === 1);
+  chk("門檻省略＝全部（舊行為）", detectLevelEvents(mk([["12:30", 37001], ["12:31", 36990]]), "12:31", lv).length === 1);
+  // 併行：12/10 實際情境（前收 38,633.29，開盤 39,394.38 一次越過三個邊）
+  const lv2 = parseLevels({ ...LV_DOC, date: "2026-12-09", close: 38633.29, zones: [
+    { side: "A", lo: 37837.05, hi: 38659.85, kinds: 6, kind_names: ["a", "b", "c", "d", "e", "f"] },
+    { side: "R", lo: 38959.35, hi: 39384.85, kinds: 3, kind_names: ["a", "b", "c"] }] });
+  const open = detectLevelEvents(mk([["09:00", 39394.38]]), "09:00", lv2, 3);
+  const L = alertLines(open, "09:00");
+  chk("開盤跳空三個邊併成一行", open.length === 3 && L.length === 1 && L[0] === "[台股提醒 09:00] 加權指數向上穿越 3 個邊：38,659.85／38,959.35／39,384.85（前收 38633.29 → 09:00 39394.38）", L.join(" | "));
+  const one = detectLevelEvents(mk([["09:00", 39394.38], ["09:01", 39291.97]]), "09:01", lv2, 3);
+  const L1 = alertLines(one, "09:01");
+  chk("單一穿越維持原格式", L1.length === 1 && L1[0] === "[台股提醒 09:01] 加權指數向下穿越 39,384.85（壓力帶 38,959.35–39,384.85 上緣，3 種方法）：09:00 39394.38 → 09:01 39291.97", L1.join(" | "));
+  const dn = alertLines(detectLevelEvents(mk([["10:00", 39400], ["10:01", 38600]]), "10:01", lv2, 3), "10:01");
+  chk("向下多邊依穿越順序由高到低", dn.length === 1 && dn[0].includes("向下穿越 3 個邊：39,384.85／38,959.35／38,659.85"), dn.join(" | "));
+  const mix = alertLines(open.concat([{ id: "sub:x", msg: "其他事件" }]), "09:00");
+  chk("與其他事件並列不受影響", mix.length === 2 && mix[1] === "[台股提醒 09:00] 其他事件", mix.join(" | "));
+  chk("空清單", alertLines([], "09:00").length === 0);
+}
+
 // ---- runAlerts 整合：事件③（mock KV + 依網址回應的 fetch）----
 {
   const mkEnv = () => {
@@ -308,7 +337,7 @@ const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX
       const b = mkEnv();
       b.store.set(`series:${d}`, JSON.stringify([{ t: "09:00", amt: 1, idx: 38500, chg: 0 }]));
       const rr = await runAlerts(b.env, { date: d, hour: 9, minute: 0, dow: 3 }, null);
-      chk("09:00 開盤跳空即判", rr.events === 2, JSON.stringify(rr));
+      chk("09:00 開盤跳空即判（預設門檻 3：2 種方法的 38,900 不計）", rr.events === 1, JSON.stringify(rr));
       const r0 = await runAlerts(b.env, { date: d, hour: 8, minute: 59, dow: 3 }, null);
       chk("09:00 前 skip", r0.skipped === true);
     }

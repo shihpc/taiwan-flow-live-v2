@@ -96,7 +96,7 @@
 
 - `frame`：台北 09:00–13:59 每分鐘存 KV frame＋`runAlerts`（盤中 LINE 提醒）。
   - **事件③加權指數穿越技術分析點位**（規格與裁定 `docs/level-alerts.md`）：讀 postmkt raw main `data/tech/taiex.json`（`export const LEVELS_URL`；
-    契約正本 postmkt `docs/tech-levels.md` §7），資料日須恰為前一交易日（`export function levelsFresh`）；每個帶看上下緣、上漲下跌一併
+    契約正本 postmkt `docs/tech-levels.md` §7），資料日須恰為前一交易日（`export function levelsFresh`）；只看 3 種方法以上的帶（`lv_min_kinds`）、每個帶看上下緣、上漲下跌一併
     （`export function detectLevelEvents`），同邊同向當日一次。訊息只寫事實、不加註未回測標示（使用者裁定）。
     事件①（5 分急漲急跌）預設關，KV `alerts:cfg` 的 `idx5_on` 可恢復；事件②不變。測試 `test/alerts.mjs`。
 - `news`：每日（含週末）06:07–22:07 每小時 :07 → `taiwan-stock-news/build-news.yml`。
