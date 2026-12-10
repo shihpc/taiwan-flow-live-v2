@@ -1694,72 +1694,104 @@ function rpRows(tableHtml) {
     rows.push([...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => rpText(c[1])));
   return rows;
 }
-// HTML → 結構化摘要；刊頭日期解析不到回 null（呼叫端不推）。其餘欄位解析不到就是 null／空陣列。
+// HTML → 結構化摘要。刊頭日期解析不到回 null；檔案內容不是該報的版式回 { wrong: true }（呼叫端都不推、不寫鍵）。
+// 原則：寧可省略、不可張冠李戴——多空以 class 的 long／short 判定且須恰各一；法人欄以表頭文字找欄；個股名單以小標題定位。
 export function parseReport(html, kind) {
   const cfg = REPORT_PUSH[kind];
   if (!cfg || typeof html !== "string" || !html || html.length > REPORT_HTML_MAX) return null;
-  const cur = html.split(/<section[^>]*\bid="archive"|<h2[^>]*>\s*歷史存檔/)[0];   // 只看當期，不讀歷史存檔
-  const dl = /<p class="dateline">([\s\S]*?)<\/p>/.exec(cur);
-  const dm = dl && /(\d{4}) 年 (\d{1,2}) 月 (\d{1,2}) 日/.exec(dl[1]);
+  const cur = html.replace(/<!--[\s\S]*?-->/g, "").split(/<section[^>]*\bid="archive"|<h2[^>]*>\s*歷史存檔/)[0];   // 去註解；只看當期
+  const dl = /<p class="dateline[^"]*">([\s\S]*?)<\/p>/.exec(cur);
+  const dlText = dl ? rpText(dl[1]) : "";
+  const dm = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(dlText);
   if (!dm) return null;
   const date = `${dm[1]}-${dm[2].padStart(2, "0")}-${dm[3].padStart(2, "0")}`;
-  const em = /第 (\d{1,4}) 期/.exec(rpText(dl[1]));
+  const md = `${Number(dm[2])}/${Number(dm[3])}`;
+  const has = (id) => new RegExp(`<section[^>]*\\bid="${id}"`).test(cur);
+  // 版式身分：晚報必有 sec-view＋sec-picks；午報必有 sec-bias 且沒有 sec-picks（防止檔案被寫成另一報的版式時照推）
+  if (kind === "evening" ? !(has("sec-view") && has("sec-picks")) : !(has("sec-bias") && !has("sec-picks"))) return { wrong: true, date };
+  const em = /第\s*(\d{1,4})\s*期/.exec(dlText);
   const view = rpSection(cur, cfg.view);
-  const bm = /<p class="bias">\s*<span class="tg[^"]*">([^<]{1,12})<\/span>/.exec(view);
-  const rm = kind === "evening" ? /<b>\s*相對午報：([^<]{1,60})<\/b>/.exec(view) : null;
+  const bm = /<p class="bias[^"]*">\s*<span class="tg[^"]*">\s*([^<]{1,12}?)\s*<\/span>/.exec(view);
+  const rm = kind === "evening" ? /相對午報\s*[：:]\s*([^。；;，,（(]{1,30})/.exec(rpText(view)) : null;
+  // 期指策略：每個 .side 以 tg 的 long／short 判定多空；不是恰好多、空各一 → plan=null（文字改寫「見全文」）
   const sides = [];
-  for (const blk of rpSection(cur, "sec-plan").split(/<div class="side">/).slice(1)) {
-    const nm = /<span class="tg (?:long|short)">([^<]{1,6})<\/span>/.exec(blk);
-    if (!nm) continue;
-    const side = { name: rpText(nm[1]), night: null, day: null, stop: null };
-    for (const li of blk.matchAll(/<li>\s*<b>(夜盤|日盤|停損)<\/b>([\s\S]*?)<\/li>/g)) {
+  for (const blk of rpSection(cur, "sec-plan").split(/<div class="side\b[^"]*">/).slice(1)) {
+    const nm = /<span class="tg[^"]*\b(long|short)\b[^"]*">/.exec(blk);
+    if (!nm) { sides.push(null); continue; }
+    const side = { dir: nm[1], name: nm[1] === "long" ? "多單" : "空單", night: null, day: null, stop: null };
+    for (const li of blk.matchAll(/<li[^>]*>\s*<(?:b|strong)>\s*(夜盤|日盤|停損)[^<]{0,20}<\/(?:b|strong)>([\s\S]*?)<\/li>/g)) {
       const t = rpText(li[2]).replace(/^（[^）]*）/, "").replace(/^[：:]\s*/, "");
       const k = li[1] === "夜盤" ? "night" : li[1] === "日盤" ? "day" : "stop";
       if (t && side[k] === null) side[k] = rpClip(t, REPORT_LINE_MAX);
     }
     sides.push(side);
   }
-  const inst = { total: null, note: null, ftx: null };
-  const pick = (rows, test) => rows.find((r) => r.length >= 2 && test(r[0]));
-  if (kind === "noon") {
-    const tb = [...rpSection(cur, "sec-inst").matchAll(/<table class="pos inst">([\s\S]*?)<\/table>/g)].map((m) => rpRows(m[1]));
-    const a = tb[0] && pick(tb[0], (x) => x.startsWith("上市合計"));
-    const b = tb[1] && pick(tb[1], (x) => x.includes("外資") && x.includes("台指期"));
-    if (a) inst.total = a[1];
-    if (b) inst.ftx = b[1];
-  } else {
-    const a = pick(rpRows(rpSection(cur, "sec-delta")), (x) => x.startsWith("上市合計"));
-    const b = pick(rpRows(rpSection(cur, "sec-chips")), (x) => x.includes("外資") && x.includes("台指期"));
-    if (a && a.length >= 3) { inst.total = a[2]; inst.note = a[3] || null; }
-    if (b) inst.ftx = b[1];
-  }
+  const planOk = sides.length === 2 && sides.every(Boolean) && sides[0].dir !== sides[1].dir;
+  const plan = planOk ? (sides[0].dir === "long" ? sides : [sides[1], sides[0]]) : null;   // 固定多單在前
+  // 法人：以表頭文字找欄（午報「初值」或當日 M/D；晚報「終值」；期貨與籌碼表找當日 M/D），找不到就省略
   const NUM = /^[+−-]?[\d,]+(\.\d+)?$/;
-  for (const k of ["total", "ftx"]) if (inst[k] !== null && !NUM.test(inst[k])) inst[k] = null;
-  if (inst.note !== null) inst.note = /^(無回修|回修 [+−-]?[\d,.]+)$/.test(inst.note) ? inst.note : null;
+  const tables = (secHtml, cls) => [...secHtml.matchAll(new RegExp(`<table class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</table>`, "g"))].map((m) => rpRows(m[1]));
+  const cell = (rows, colTest, rowTest) => {
+    if (!rows || !rows.length) return null;
+    const ci = rows[0].findIndex((h, i) => i > 0 && colTest(h));
+    const row = ci > 0 ? rows.slice(1).find((r) => r.length > ci && rowTest(r[0])) : null;
+    return row && NUM.test(row[ci]) ? row[ci] : null;
+  };
+  const isToday = (h) => h === md || h.startsWith(`${md} `) || h.startsWith(`${md}（`);
+  const isFtx = (x) => x.includes("外資") && x.includes("台指期");
+  const inst = { total: null, note: null, ftx: null };
+  if (kind === "noon") {
+    const tb = tables(rpSection(cur, "sec-inst"), "inst");
+    inst.total = cell(tb[0], (h) => h.includes("初值") || isToday(h), (x) => x.startsWith("上市合計"));
+    inst.ftx = cell(tb[1], isToday, isFtx);
+  } else {
+    const dr = rpRows(rpSection(cur, "sec-delta"));
+    inst.total = cell(dr, (h) => h.includes("終值"), (x) => x.startsWith("上市合計"));
+    if (inst.total !== null) {
+      const row = dr.slice(1).find((r) => r[0] && r[0].startsWith("上市合計"));
+      inst.note = (row || []).find((c) => /^(無回修|回修 [+−-]?[\d,.]+)$/.test(c)) || null;
+    }
+    inst.ftx = cell(rpRows(rpSection(cur, "sec-chips")), isToday, isFtx);
+  }
+  // 個股名單（晚報）：以「資金流入側」「資金流出側」小標題定位其後第一張 picks 表；兩個小標題缺一就整段省略。
+  // 只有看到 colspan 的「今日無…」列才是 0 檔（空陣列）；解析不到任何一列 → null（省略該行）。每格只取「名稱（代號）」。
   const picks = { in: null, out: null };
   if (kind === "evening") {
-    const tabs = [...rpSection(cur, "sec-picks").matchAll(/<table class="pos picks">([\s\S]*?)<\/table>/g)];
-    ["in", "out"].forEach((k, i) => {
-      if (!tabs[i]) return;
-      const body = tabs[i][1].split(/<\/thead>/)[1] || "";
-      picks[k] = rpRows(body).filter((r) => r.length === 4).map((r) => rpClip(r[0].replace(/\s*（\s*/g, "（").replace(/\s*）/g, "）"), 20)).slice(0, 12);
-    });
+    const sec = rpSection(cur, "sec-picks");
+    const hi = sec.search(/<h3[^>]*>\s*資金流入側/), ho = sec.search(/<h3[^>]*>\s*資金流出側/);
+    if (hi >= 0 && ho > hi) {
+      const list = (part) => {
+        const t = /<table class="[^"]*\bpicks\b[^"]*">([\s\S]*?)<\/table>/.exec(part);
+        if (!t) return null;
+        if (/<td[^>]*\bcolspan=[^>]*>[^<]*今日無/.test(t[1])) return [];
+        const out = [];
+        for (const r of rpRows(t[1].replace(/<thead[\s\S]*?<\/thead>/, ""))) {
+          const m = r.length >= 2 && /^(.{1,14}?)\s*（\s*([0-9A-Z]{4,6})\s*）/.exec(r[0]);
+          if (m) out.push(`${m[1].trim()}（${m[2]}）`);
+        }
+        return out.length ? out.slice(0, 12) : null;
+      };
+      picks.in = list(sec.slice(hi, ho));
+      picks.out = list(sec.slice(ho));
+    }
   }
   return { kind, date, edition: em ? Number(em[1]) : null, bias: bm ? rpText(bm[1]) : null,
-    rel: rm ? rpText(rm[1]).replace(/[。.]$/, "") : null, sides, inst, picks };
+    rel: rm ? rm[1].trim() : null, plan, planSeen: sides.length > 0, inst, picks };
 }
 export function reportText(p, kind) {
   const cfg = REPORT_PUSH[kind];
   const md = `${Number(p.date.slice(5, 7))}/${Number(p.date.slice(8, 10))}`;
   const L = [`【${cfg.title} ${md}${p.edition ? ` · 第 ${p.edition} 期` : ""}】`];
   if (p.bias) L.push(`整體傾向：${p.bias}${p.rel ? `（相對午報：${p.rel}）` : ""}`);
-  for (const s of p.sides) {
-    if (!s.night && !s.day && !s.stop) continue;
-    L.push(`▍${s.name}`);
-    if (s.night) L.push(`夜盤：${s.night}`);
-    if (s.day) L.push(`日盤：${s.day}`);
-    if (s.stop) L.push(`停損：${s.stop}`);
-  }
+  if (p.plan) {
+    for (const s of p.plan) {
+      if (!s.night && !s.day && !s.stop) { L.push(`▍${s.name}：見全文`); continue; }
+      L.push(`▍${s.name}`);
+      if (s.night) L.push(`夜盤：${s.night}`);
+      if (s.day) L.push(`日盤：${s.day}`);
+      L.push(`停損：${s.stop || "見全文"}`);
+    }
+  } else if (p.planSeen) L.push("期指策略：見全文");
   const ins = [];
   if (p.inst.total) ins.push(`上市合計 ${p.inst.total} 億${p.inst.note && p.inst.note !== "無回修" ? `（${p.inst.note}）` : ""}`);
   if (p.inst.ftx) ins.push(`外資台指期 ${p.inst.ftx} 口`);
@@ -1779,8 +1811,9 @@ export async function pushReport(env, tp, kind, fetchFn = fetch, opts = {}) {
   if (nowMin < cfg.after) return { name, waiting: "before-window" };
   if (nowMin > cfg.until) return { name, skipped: "after-window" };
   if (!env.LINE_TOKEN || !env.LINE_USER_ID) return { name, skipped: "no-channel" };
+  if (!env.FLOW_KV) return { name, skipped: "no-kv" };   // 沒有去重儲存就不推（否則每 5 分一則）
   const key = alertedKey(tp.date, name);
-  if (env.FLOW_KV && await env.FLOW_KV.get(key)) return { name, skipped: "already-pushed" };
+  if (await env.FLOW_KV.get(key)) return { name, skipped: "already-pushed" };
   let html = null;
   try {
     const r = await fetchFn(`${REPORT_RAW_BASE}${cfg.file}?d=${opts.nowMs || Date.now()}`);
@@ -1791,6 +1824,7 @@ export async function pushReport(env, tp, kind, fetchFn = fetch, opts = {}) {
   }
   const p = parseReport(html, kind);
   if (!p) return { name, skipped: "unparsable" };
+  if (p.wrong) return { name, skipped: "wrong-kind", pageDate: p.date };   // 檔案不是這一報的版式：不推、不寫鍵
   if (p.date !== tp.date) return { name, waiting: "not-today", pageDate: p.date };
   const text = reportText(p, kind);
   if (opts.dry) return { name, wouldPush: true, text };
@@ -1799,7 +1833,7 @@ export async function pushReport(env, tp, kind, fetchFn = fetch, opts = {}) {
   try { r = await fetchFn(url, init); }
   catch (e) { return { name, error: `LINE ${String((e && e.name) || "Error")}` }; }
   if (!r || !r.ok) return { name, error: `LINE HTTP ${r && r.status}` };
-  if (env.FLOW_KV) await env.FLOW_KV.put(key, "pushed", { expirationTtl: REPORT_ALERTED_TTL });
+  await env.FLOW_KV.put(key, "pushed", { expirationTtl: REPORT_ALERTED_TTL });
   await recordJob(env, tp, name, "pushed", `date=${p.date} edition=${p.edition} len=${text.length}`);
   return { name, sent: true, edition: p.edition, len: text.length };
 }

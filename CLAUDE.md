@@ -99,8 +99,7 @@
     契約正本 postmkt `docs/tech-levels.md` §7），資料日須恰為前一交易日（`export function levelsFresh`）；只看 3 種方法以上的帶（`lv_min_kinds`）、每個帶看上下緣、上漲下跌一併
     （`export function detectLevelEvents`），同邊同向當日一次。訊息只寫事實、不加註未回測標示（使用者裁定）。
     事件①（5 分急漲急跌）預設關，KV `alerts:cfg` 的 `idx5_on` 可恢復；事件②不變。測試 `test/alerts.mjs`。
-- **三報 LINE 文字摘要**（`export async function pushReport`；規格與跨 repo 契約 `docs/report-push.md`）：午報掛哨兵班喚醒、晚報掛晚場班，
-  解析 taiwan-stock-news raw main `daily-noon.html`／`daily-evening.html`，刊頭為今日才推；去重 `alerted:<date>:report-<kind>`。測試 `test/reportpush.mjs`。
+- 三報 LINE 摘要 `pushReport`：`docs/report-push.md`。
 - `news`：每日（含週末）06:07–22:07 每小時 :07 → `taiwan-stock-news/build-news.yml`。
 - `morning`：平日 06:47 → 本 repo `morning.yml`（`dispatchMorning`，`const MORNING_REPO`）。
 - `iching` → `taiwan-stock-iching/daily.yml`（`dispatchIching`；該 repo 無 GH cron 兜底；`export function ichingSlot` 分 am／trial／pm）：pm＝`ICHING_CRON` 台北 22:30／23:30 週一~五；am＝`ICHING_AM_CRON`（`"10 23 * * 2-6"`）台北 07:10 週二~六；trial＝`ICHING_TRIAL_CRON`（`"15,45 0 * * 3-7"`）台北 08:15／08:45 週二~六。告警 tag 三班分開（`iching-dispatch-err`／`iching-am-…`／`iching-trial-…`）。測試 `test/iching.mjs`。
