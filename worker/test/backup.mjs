@@ -3,7 +3,7 @@
 import worker, { backupPipelines, backupPipelineForCron, BACKUP_CRONS, bkfiredKey,
   productFresh, runBackup, parseBkState, bkGate, bkStateValue, alertedKey,
   BK_RECHECK_MS, BK_MAX_ATTEMPTS, HEALTH_CRONS, jobstatKey,
-  prevMonthOf, inDayWindow, REV_DAY_WINDOW, dispatchRoleForCron, HOLIDAYS_URL, resetHolidayMemo } from "../src/index.js";
+  inDayWindow, REV_DAY_WINDOW, dispatchRoleForCron, HOLIDAYS_URL, resetHolidayMemo } from "../src/index.js";
 import { readFile } from "node:fs/promises";
 
 let pass = 0, fail = 0;
@@ -393,52 +393,46 @@ const ALERT_ENV = (kv) => ({ GH_DISPATCH_TOKEN: "T", FLOW_KV: kv, ALERT_WEBHOOK:
   chk("recheck 確認落地 → 記 landed", ev.length === 2 && ev[1].r === "landed", JSON.stringify(ev));
 }
 
-// ==== 2026-11-13：月營收 revenue（規格 docs/revenue-trigger.md §2、§4.1）====
+// ==== 月營收 revenue（2026-11-13 建，規格 docs/revenue-trigger.md §2；2026-12-10 改版 §6：台北 1–11 日每天 dispatch）====
 const REV = byName.revenue;
 const REV_URL = "https://raw.githubusercontent.com/shihpc/postmkt/main/data/revenue/index.json";
+const REV_CRON = "13 23 * * *";
 // 20) 設定與 cron 路由
 {
-  chk("revenue 設定：postmkt/revenue.yml＋index.json latest＋revMonth＋tw:false＋anyDay＋窗 11–16",
+  chk("revenue 設定：postmkt/revenue.yml＋index.json latest＋revDaily＋tw:false＋anyDay＋窗 1–11",
     REV.repo === "postmkt" && REV.wf === "revenue.yml" && REV.url === REV_URL && REV.field === "latest" &&
-    REV.mode === "revMonth" && REV.tw === false && REV.anyDay === true &&
-    REV.dayWindow === REV_DAY_WINDOW && REV_DAY_WINDOW.from === 11 && REV_DAY_WINDOW.to === 16, JSON.stringify(REV));
+    REV.mode === "revDaily" && REV.tw === false && REV.anyDay === true &&
+    REV.dayWindow === REV_DAY_WINDOW && REV_DAY_WINDOW.from === 1 && REV_DAY_WINDOW.to === 11, JSON.stringify(REV));
   chk("anyDay 只有 revenue 帶（us 等既有班未帶）", pipes.filter((p) => p.anyDay).map((p) => p.name).join() === "revenue");
   chk("dayWindow 只有 revenue 帶", pipes.filter((p) => p.dayWindow).map((p) => p.name).join() === "revenue");
+  chk("revDaily 只有 revenue 用；revMonth 已無人使用", pipes.filter((p) => p.mode === "revDaily").map((p) => p.name).join() === "revenue" &&
+    !pipes.some((p) => p.mode === "revMonth"));
   const crons = Object.entries(BACKUP_CRONS).filter(([, v]) => v === "revenue").map(([k]) => k);
-  chk("revenue 恰一條 cron（無 recheck）", crons.length === 1 && crons[0] === "13 23 10-15 * *", crons.join(" | "));
-  const r = dispatchRoleForCron("13 23 10-15 * *");
-  chk("dispatchRoleForCron(13 23 10-15 * *) → {kind:backup, name:revenue}",
+  chk("revenue 恰一條 cron（無 recheck）＝每天 13 23 * * *", crons.length === 1 && crons[0] === REV_CRON, crons.join(" | "));
+  const toml = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const tomlCrons = toml.split("crons = [")[1].split("]")[0].split("\n").map((l) => (l.match(/^\s*"([^"]+)"/) || [])[1]).filter(Boolean);
+  chk("toml 與 BACKUP_CRONS 的 revenue cron 完全一致、toml 仍 23 條", tomlCrons.filter((c) => c === REV_CRON).length === 1 &&
+    tomlCrons.length === 23 && !tomlCrons.includes("13 23 10-15 * *"), String(tomlCrons.length));
+  const r = dispatchRoleForCron(REV_CRON);
+  chk("dispatchRoleForCron(13 23 * * *) → {kind:backup, name:revenue}",
     r && r.kind === "backup" && r.name === "revenue" && Object.keys(r).length === 2, JSON.stringify(r));
-  chk("backupPipelineForCron 命中 revenue", backupPipelineForCron("13 23 10-15 * *", ENV)?.name === "revenue");
+  chk("backupPipelineForCron 命中 revenue", backupPipelineForCron(REV_CRON, ENV)?.name === "revenue");
 }
-// 21) 純函式：prevMonthOf／inDayWindow
+// 21) 純函式：inDayWindow（窗 1–11）
 {
-  chk("prevMonthOf 11 月 → 10 月", prevMonthOf("2026-11-13") === "2026-10");
-  chk("prevMonthOf 1 月跨年 → 前一年 12 月", prevMonthOf("2027-01-11") === "2026-12", prevMonthOf("2027-01-11"));
-  chk("prevMonthOf 12 月 → 11 月", prevMonthOf("2026-12-16") === "2026-11");
-  chk("prevMonthOf 10 月 → 09 月（補零）", prevMonthOf("2026-10-11") === "2026-09");
-  chk("prevMonthOf 格式不合 → null", prevMonthOf("2026-11") === null && prevMonthOf("") === null &&
-    prevMonthOf(null) === null && prevMonthOf("2026-13-01") === null && prevMonthOf("2026-00-01") === null);
   const W = REV_DAY_WINDOW;
-  chk("窗：10 日外、11 日內、16 日內、17 日外",
-    !inDayWindow("2026-11-10", W) && inDayWindow("2026-11-11", W) && inDayWindow("2026-11-16", W) && !inDayWindow("2026-11-17", W));
-  chk("窗：1 日／31 日外", !inDayWindow("2026-12-01", W) && !inDayWindow("2026-12-31", W));
-  chk("窗：格式不合 → false", !inDayWindow("2026-11", W) && !inDayWindow(null, W) && !inDayWindow("2026-11-13", null));
+  chk("窗：1 日內、11 日內、12 日外、16 日外、31 日外",
+    inDayWindow("2026-12-01", W) && inDayWindow("2026-12-11", W) && !inDayWindow("2026-12-12", W) &&
+    !inDayWindow("2026-12-16", W) && !inDayWindow("2026-12-31", W));
+  chk("窗：5 日、10 日內", inDayWindow("2026-12-05", W) && inDayWindow("2026-12-10", W));
+  chk("窗：格式不合 → false", !inDayWindow("2026-11", W) && !inDayWindow(null, W) && !inDayWindow("2026-11-03", null));
 }
-// 22) productFresh revMonth
+// 22) productFresh revDaily：永遠不新鮮（窗內每天 dispatch）
 {
-  chk("revMonth 上一月 → fresh", productFresh({ latest: "2026-10" }, REV, "2026-11-13") === true);
-  chk("revMonth 當月（理論上不會有，但 ≥ 上一月）→ fresh", productFresh({ latest: "2026-11" }, REV, "2026-11-13") === true);
-  chk("revMonth 更早（前兩月）→ 非fresh", productFresh({ latest: "2026-09" }, REV, "2026-11-13") === false);
-  chk("revMonth 1 月：前一年 12 月 → fresh", productFresh({ latest: "2026-12" }, REV, "2027-01-12") === true);
-  chk("revMonth 1 月：前一年 11 月 → 非fresh", productFresh({ latest: "2026-11" }, REV, "2027-01-12") === false);
-  chk("revMonth latest 缺 → 非fresh", productFresh({ months: ["2026-10"] }, REV, "2026-11-13") === false);
-  chk("revMonth latest 非字串 → 非fresh", productFresh({ latest: 202610 }, REV, "2026-11-13") === false &&
-    productFresh({ latest: ["2026-10"] }, REV, "2026-11-13") === false && productFresh({ latest: null }, REV, "2026-11-13") === false);
-  chk("revMonth 格式不合 → 非fresh", productFresh({ latest: "2026-10-31" }, REV, "2026-11-13") === false &&
-    productFresh({ latest: "2026/10" }, REV, "2026-11-13") === false && productFresh({ latest: "2026-1" }, REV, "2026-11-13") === false &&
-    productFresh({ latest: " 2026-10" }, REV, "2026-11-13") === false);
-  chk("revMonth obj null → 非fresh", productFresh(null, REV, "2026-11-13") === false);
+  chk("revDaily latest＝上一月 → 仍非fresh", productFresh({ latest: "2026-11" }, REV, "2026-12-05") === false);
+  chk("revDaily latest＝當月／更早／缺值 → 非fresh", productFresh({ latest: "2026-12" }, REV, "2026-12-05") === false &&
+    productFresh({ latest: "2026-09" }, REV, "2026-12-05") === false && productFresh({ months: [] }, REV, "2026-12-05") === false);
+  chk("revDaily obj null → 非fresh", productFresh(null, REV, "2026-12-05") === false);
 }
 // 23) runBackup(revenue)
 // KV spy：記錄每次 get/put
@@ -457,11 +451,12 @@ const revFetch = (prod, spy, prodCalls) => async (u, init) => {
 const dowOf = (d) => new Date(d + "T00:00:00Z").getUTCDay();
 const TPr = (date, hour = 7, minute = 13) => ({ date, dow: dowOf(date), hour, minute });
 const REV_ENV = (kv) => ({ GH_DISPATCH_TOKEN: "T", FLOW_KV: kv });
+const REV_DISPATCH = "https://api.github.com/repos/shihpc/postmkt/actions/workflows/revenue.yml/dispatches";
 {
-  // 窗外：10 日、17 日 → out-of-window、零 fetch、零 KV、零 dispatch
-  for (const d of ["2026-11-10", "2026-11-17"]) {
+  // 窗外：12 日、16 日、31 日 → out-of-window、零 fetch、零 KV、零 dispatch
+  for (const d of ["2026-12-12", "2026-12-16", "2026-12-31"]) {
     const spy = [], prod = [], kv = spyKV();
-    const out = await runBackup(REV_ENV(kv), TPr(d), REV, revFetch({ latest: "2026-09" }, spy, prod), { nowMs: NOW });
+    const out = await runBackup(REV_ENV(kv), TPr(d), REV, revFetch({ latest: "2026-10" }, spy, prod), { nowMs: NOW });
     chk(`revenue ${d} → out-of-window`, out.skipped === "out-of-window" && out.name === "revenue", JSON.stringify(out));
     chk(`revenue ${d} → 零 fetch／零 KV／零 dispatch`, prod.length === 0 && spy.length === 0 && kv.ops.length === 0,
       `${prod} | ${kv.ops} | ${spy}`);
@@ -469,78 +464,66 @@ const REV_ENV = (kv) => ({ GH_DISPATCH_TOKEN: "T", FLOW_KV: kv });
   // dry 窗外也一樣（/backup?name=revenue 在窗外回 out-of-window）
   {
     const spy = [], prod = [], kv = spyKV();
-    const out = await runBackup(REV_ENV(kv), TPr("2026-11-20"), REV, revFetch({ latest: "2026-09" }, spy, prod), { dry: true });
+    const out = await runBackup(REV_ENV(kv), TPr("2026-12-20"), REV, revFetch({ latest: "2026-11" }, spy, prod), { dry: true });
     chk("revenue dry 窗外 → out-of-window、零副作用", out.skipped === "out-of-window" && prod.length + spy.length + kv.ops.length === 0);
   }
-  // 窗內 11 日、16 日 → 進入判定（產物過期 → dispatch）
-  for (const d of ["2026-11-11", "2026-11-16"]) {
+  // 窗內 1 日、11 日 → 進入判定且 dispatch；即使 latest 已是上個月（舊 revMonth 會判新鮮）也照 dispatch
+  for (const [d, latest] of [["2026-12-01", "2026-10"], ["2026-12-11", "2026-11"], ["2026-12-05", "2026-11"]]) {
     const spy = [], prod = [], kv = spyKV();
-    const out = await runBackup(REV_ENV(kv), TPr(d), REV, revFetch({ latest: "2026-09" }, spy, prod), { nowMs: NOW });
-    chk(`revenue ${d}（窗內）產物過期 → 恰 dispatch 一次 postmkt/revenue.yml`,
-      out.fired === true && out.attempt === 1 && spy.length === 1 &&
-      spy[0] === "https://api.github.com/repos/shihpc/postmkt/actions/workflows/revenue.yml/dispatches", `${JSON.stringify(out)} ${spy}`);
+    const out = await runBackup(REV_ENV(kv), TPr(d), REV, revFetch({ latest }, spy, prod), { nowMs: NOW });
+    chk(`revenue ${d}（窗內，latest=${latest}）→ 恰 dispatch 一次 postmkt/revenue.yml`,
+      out.fired === true && out.attempt === 1 && out.productDate === latest && spy.length === 1 && spy[0] === REV_DISPATCH,
+      `${JSON.stringify(out)} ${spy}`);
     chk(`revenue ${d} 產物 URL＝postmkt data/revenue/index.json（帶破快取）`, prod.length === 1 && prod[0].startsWith(REV_URL + "?_="), prod[0]);
     const st = parseBkState(kv._m.get(bkfiredKey(d, "revenue")));
     chk(`revenue ${d} 寫 bkfired:${d.replaceAll("-", "")}:revenue（fired, n=1）`, st && st.s === "fired" && st.n === 1, JSON.stringify(st));
     chk(`revenue ${d} 不讀 series（不看交易日）`, !kv.ops.some((o) => o.includes("series:")), kv.ops.join(","));
   }
-  // 週六（11-14）、週日（11-15）照樣進入判定（產物過期 → dispatch）——us 的週末守門不套用
-  for (const d of ["2026-11-14", "2026-11-15"]) {
+  // 週六（12-05）、週日（12-06）照樣 dispatch——us 的週末守門不套用
+  for (const d of ["2026-12-05", "2026-12-06"]) {
     const spy = [], prod = [], kv = spyKV();
     const tp = TPr(d);
-    const out = await runBackup(REV_ENV(kv), tp, REV, revFetch({ latest: "2026-09" }, spy, prod), { nowMs: NOW });
-    chk(`revenue ${d}（dow ${tp.dow}）週末照樣判定 → dispatch`, (tp.dow === 6 || tp.dow === 0) && out.fired === true && spy.length === 1,
+    const out = await runBackup(REV_ENV(kv), tp, REV, revFetch({ latest: "2026-11" }, spy, prod), { nowMs: NOW });
+    chk(`revenue ${d}（dow ${tp.dow}）週末照樣 dispatch`, (tp.dow === 6 || tp.dow === 0) && out.fired === true && spy.length === 1,
       JSON.stringify(out));
   }
-  // 產物新鮮（latest＝上個月）→ 不 dispatch；週末亦同
-  for (const d of ["2026-11-13", "2026-11-14"]) {
-    const spy = [], prod = [], kv = spyKV();
-    const out = await runBackup(REV_ENV(kv), TPr(d), REV, revFetch({ latest: "2026-10" }, spy, prod), { nowMs: NOW });
-    chk(`revenue ${d} 產物新鮮 → fresh、不 dispatch、不寫 bkfired`,
-      out.fresh === true && out.productDate === "2026-10" && spy.length === 0 && kv._m.get(bkfiredKey(d, "revenue")) === undefined,
-      JSON.stringify(out));
-  }
-  // 1 月跨年：2027-01-12 產物 2026-12 → fresh；2026-11 → dispatch
+  // 1 月跨年：2027-01-05 照 dispatch
   {
     const spy = [], prod = [];
-    const a = await runBackup(REV_ENV(spyKV()), TPr("2027-01-12"), REV, revFetch({ latest: "2026-12" }, spy, prod), { nowMs: NOW });
-    const b = await runBackup(REV_ENV(spyKV()), TPr("2027-01-12"), REV, revFetch({ latest: "2026-11" }, spy, prod), { nowMs: NOW });
-    chk("revenue 1 月跨年：上年 12 月 fresh、上年 11 月 dispatch", a.fresh === true && b.fired === true && spy.length === 1,
-      `${JSON.stringify(a)} ${JSON.stringify(b)}`);
+    const a = await runBackup(REV_ENV(spyKV()), TPr("2027-01-05"), REV, revFetch({ latest: "2026-12" }, spy, prod), { nowMs: NOW });
+    chk("revenue 1 月窗內（latest＝上年 12 月）照 dispatch", a.fired === true && spy.length === 1, JSON.stringify(a));
   }
-  // 產物 404 → 不新鮮 → dispatch
+  // 產物 404 → dispatch（productDate null）
   {
     const spy = [], prod = [];
-    const out = await runBackup(REV_ENV(spyKV()), TPr("2026-11-12"), REV, revFetch(null, spy, prod), { nowMs: NOW });
-    chk("revenue 產物 404 → dispatch", out.fired === true && spy.length === 1, JSON.stringify(out));
+    const out = await runBackup(REV_ENV(spyKV()), TPr("2026-12-02"), REV, revFetch(null, spy, prod), { nowMs: NOW });
+    chk("revenue 產物 404 → dispatch", out.fired === true && spy.length === 1 && out.productDate === null, JSON.stringify(out));
   }
   // 同日第二次呼叫 → already-fired 短路（不抓產物、不 dispatch）
   {
     const spy = [], prod = [], kv = spyKV();
-    const f = revFetch({ latest: "2026-09" }, spy, prod);
-    await runBackup(REV_ENV(kv), TPr("2026-11-13"), REV, f, { nowMs: NOW });
+    const f = revFetch({ latest: "2026-11" }, spy, prod);
+    await runBackup(REV_ENV(kv), TPr("2026-12-03"), REV, f, { nowMs: NOW });
     const n0 = prod.length;
-    const out2 = await runBackup(REV_ENV(kv), TPr("2026-11-13"), REV, f, { nowMs: NOW + 60e3 });
+    const out2 = await runBackup(REV_ENV(kv), TPr("2026-12-03"), REV, f, { nowMs: NOW + 60e3 });
     chk("revenue 同日第二次 → already-fired、不抓產物、不再 dispatch",
       out2.skipped === "already-fired" && spy.length === 1 && prod.length === n0, `${JSON.stringify(out2)} spy=${spy.length}`);
+    // 隔日（新的 bkfired 鍵）→ 再 dispatch 一次
+    const out3 = await runBackup(REV_ENV(kv), TPr("2026-12-04"), REV, f, { nowMs: NOW + 86400e3 });
+    chk("revenue 隔日 → 再 dispatch 一次（每天一次）", out3.fired === true && spy.length === 2, JSON.stringify(out3));
   }
-  // dry：只回決策，不 dispatch、不寫 bkfired
+  // dry：只回決策，不 dispatch、不寫 bkfired；revDaily 下 latest 已是上個月也回 wouldDispatch
   {
     const spy = [], prod = [], kv = spyKV();
-    const out = await runBackup(REV_ENV(kv), TPr("2026-11-13"), REV, revFetch({ latest: "2026-09" }, spy, prod), { dry: true });
-    chk("revenue dry 過期 → wouldDispatch、零 dispatch、零 KV 寫入",
-      out.wouldDispatch === true && out.fired === undefined && out.productDate === "2026-09" && spy.length === 0 &&
+    const out = await runBackup(REV_ENV(kv), TPr("2026-12-07"), REV, revFetch({ latest: "2026-11" }, spy, prod), { dry: true });
+    chk("revenue dry 窗內 → wouldDispatch、productDate 2026-11、零 dispatch、零 KV 寫入",
+      out.wouldDispatch === true && out.fired === undefined && out.productDate === "2026-11" && spy.length === 0 &&
       !kv.ops.some((o) => o.startsWith("put ")), `${JSON.stringify(out)} ${kv.ops}`);
-    const spy2 = [], kv2 = spyKV();
-    const out2 = await runBackup(REV_ENV(kv2), TPr("2026-11-13"), REV, revFetch({ latest: "2026-10" }, spy2, []), { dry: true });
-    chk("revenue dry 新鮮 → fresh:true、productDate 2026-10、零寫入",
-      out2.fresh === true && out2.productDate === "2026-10" && spy2.length === 0 && !kv2.ops.some((o) => o.startsWith("put ")),
-      `${JSON.stringify(out2)} ${kv2.ops}`);
   }
   // 無 token → no-token（沿用既有守門）
   {
     const spy = [], prod = [];
-    const out = await runBackup({ FLOW_KV: spyKV() }, TPr("2026-11-13"), REV, revFetch({ latest: "2026-09" }, spy, prod));
+    const out = await runBackup({ FLOW_KV: spyKV() }, TPr("2026-12-03"), REV, revFetch({ latest: "2026-11" }, spy, prod));
     chk("revenue 無 token → no-token、零 fetch", out.skipped === "no-token" && spy.length + prod.length === 0);
   }
 }
@@ -551,13 +534,14 @@ const REV_ENV = (kv) => ({ GH_DISPATCH_TOKEN: "T", FLOW_KV: kv });
     mkFetch({ date: "2026-07-17" }, 204, spy));
   chk("us 週日（台北 dow0）→ skipped non-trading-day（未受 anyDay 影響）", out.skipped === "non-trading-day" && spy.length === 0);
 }
-// 25) scheduled handler：revenue cron 在國定假日照樣呼叫 runBackup（不讀行事曆、照 dispatch）
-//     2026-02-16（週一）為 data/twse_holidays.json 所列休市日（農曆春節），且在 11–16 日窗內。
-//     對照組：同日 daysummary（tw:true）主觸發被休市守門擋下——證明該日確實被判為國定假日。
+// 25) scheduled handler（真入口 export default 的 scheduled，以 UTC scheduledTime 驅動，驗台北換日）：
+//     cron 13 23 * * *＝UTC 23:13＝台北隔日 07:13。窗判定看台北日，所以 UTC 某月最後一天 23:13＝台北次月 1 日要進窗、
+//     UTC 10 日 23:13＝台北 11 日進窗、UTC 11 日 23:13＝台北 12 日出窗。
+//     國定假日：2026-10-09（週五）為 data/twse_holidays.json 所列休市日且在 1–11 日窗內；對照組同日 daysummary（tw:true）被休市守門擋。
 {
   const REAL_CAL = await readFile(new URL("../../data/twse_holidays.json", import.meta.url), "utf8");
   const origFetch = globalThis.fetch, origLog = console.log;
-  const runSched = async (cron, atTpe, prodObj) => {
+  const runSchedUtc = async (cron, utcIso, prodObj) => {
     resetHolidayMemo();
     const calls = [], kv = spyKV(), waits = [];
     globalThis.fetch = async (input) => {
@@ -570,25 +554,47 @@ const REV_ENV = (kv) => ({ GH_DISPATCH_TOKEN: "T", FLOW_KV: kv });
     };
     console.log = () => {};
     try {
-      await worker.scheduled({ cron, scheduledTime: Date.parse(`${atTpe}:00+08:00`) },
+      await worker.scheduled({ cron, scheduledTime: Date.parse(utcIso) },
         { FLOW_KV: kv, GH_DISPATCH_TOKEN: "gh-test", DATA_BASE: ENV.DATA_BASE }, { waitUntil: (p) => waits.push(p) });
       await Promise.allSettled(waits);
     } finally { globalThis.fetch = origFetch; console.log = origLog; }
-    return { calls, kv };
+    return { calls, kv, dispatched: calls.filter((u) => u === REV_DISPATCH).length };
   };
-  const r = await runSched("13 23 10-15 * *", "2026-02-16T07:13", { latest: "2025-12" });
-  chk("scheduled revenue 國定假日（02-16）→ 照 dispatch postmkt/revenue.yml",
-    r.calls.filter((u) => u.includes("/dispatches")).length === 1 &&
-    r.calls.some((u) => u === "https://api.github.com/repos/shihpc/postmkt/actions/workflows/revenue.yml/dispatches"), r.calls.join(","));
-  chk("scheduled revenue 國定假日 → 不讀行事曆（tw:false 不問休市）", !r.calls.some((u) => u.startsWith(HOLIDAYS_URL)), r.calls.join(","));
-  chk("scheduled revenue → 寫 bkfired:20260216:revenue", r.kv.ops.includes("put bkfired:20260216:revenue"), r.kv.ops.join(","));
-  const f = await runSched("13 23 10-15 * *", "2026-02-16T07:13", { latest: "2026-01" });
-  chk("scheduled revenue 國定假日、產物新鮮 → 不 dispatch", !f.calls.some((u) => u.includes("/dispatches")) &&
-    f.calls.some((u) => u.startsWith(REV_URL)), f.calls.join(","));
-  const w = await runSched("13 23 10-15 * *", "2026-02-10T07:13", { latest: "2025-12" });
-  chk("scheduled revenue 窗外（02-10）→ 零 fetch、零 KV", w.calls.length === 0 && w.kv.ops.length === 0, `${w.calls} ${w.kv.ops}`);
-  const c = await runSched("35 5 * * 2-6", "2026-02-16T13:35", null);
-  chk("對照：同日 daysummary（tw:true）被休市守門擋（讀了行事曆、零 dispatch、零 KV）",
+  const inWin = [
+    ["2026-11-30T23:13:00Z", "20261201", "UTC 11-30（月底）＝台北 12-01 進窗"],
+    ["2026-12-31T23:13:00Z", "20270101", "UTC 12-31（跨年）＝台北 2027-01-01 進窗"],
+    ["2026-12-10T23:13:00Z", "20261211", "UTC 12-10＝台北 12-11 進窗"],
+    ["2027-02-28T23:13:00Z", "20270301", "UTC 2027-02-28＝台北 03-01（亦為休市日）進窗"],
+  ];
+  for (const [utc, ymd, label] of inWin) {
+    const r = await runSchedUtc(REV_CRON, utc, { latest: "2026-11" });
+    chk(`scheduled revenue ${label} → dispatch 一次＋寫 bkfired:${ymd}:revenue`,
+      r.dispatched === 1 && r.kv.ops.includes(`put bkfired:${ymd}:revenue`), `${r.calls} | ${r.kv.ops}`);
+    chk(`scheduled revenue ${label} → 不讀行事曆（tw:false 不問休市）`, !r.calls.some((u) => u.startsWith(HOLIDAYS_URL)), r.calls.join(","));
+  }
+  const outWin = [
+    ["2026-12-11T23:13:00Z", "UTC 12-11＝台北 12-12 出窗"],
+    ["2026-12-15T23:13:00Z", "UTC 12-15＝台北 12-16 出窗"],
+    ["2026-12-30T23:13:00Z", "UTC 12-30＝台北 12-31 出窗"],
+    ["2026-12-01T23:13:00Z", "UTC 12-01＝台北 12-02 進窗（對照：UTC 1 日不等於台北 1 日）"],
+  ];
+  for (const [utc, label] of outWin) {
+    const r = await runSchedUtc(REV_CRON, utc, { latest: "2026-11" });
+    if (label.includes("對照")) {
+      chk(`scheduled revenue ${label} → dispatch`, r.dispatched === 1, r.calls.join(","));
+    } else {
+      chk(`scheduled revenue ${label} → 零 fetch、零 KV、零 dispatch`, r.calls.length === 0 && r.kv.ops.length === 0, `${r.calls} ${r.kv.ops}`);
+    }
+  }
+  // 國定假日（2026-10-09 週五，台北 07:13＝UTC 10-08 23:13）照 dispatch；週末（2026-12-05 週六）照 dispatch
+  const h = await runSchedUtc(REV_CRON, "2026-10-08T23:13:00Z", { latest: "2026-09" });
+  chk("scheduled revenue 國定假日（台北 10-09）→ 照 dispatch postmkt/revenue.yml、寫 bkfired:20261009:revenue",
+    h.dispatched === 1 && h.kv.ops.includes("put bkfired:20261009:revenue"), `${h.calls} | ${h.kv.ops}`);
+  chk("scheduled revenue 國定假日 → 不讀行事曆", !h.calls.some((u) => u.startsWith(HOLIDAYS_URL)), h.calls.join(","));
+  const wk = await runSchedUtc(REV_CRON, "2026-12-04T23:13:00Z", { latest: "2026-11" });
+  chk("scheduled revenue 週六（台北 12-05）→ 照 dispatch", wk.dispatched === 1, wk.calls.join(","));
+  const c = await runSchedUtc("35 5 * * 2-6", "2026-10-09T05:35:00Z", null);
+  chk("對照：同日（台北 10-09）daysummary（tw:true）被休市守門擋（讀了行事曆、零 dispatch、零 KV）",
     c.calls.some((u) => u.startsWith(HOLIDAYS_URL)) && !c.calls.some((u) => u.includes("/dispatches")) && c.kv.ops.length === 0,
     `${c.calls} ${c.kv.ops}`);
 }

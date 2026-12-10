@@ -104,7 +104,7 @@
 - `morning`：平日 06:47 → 本 repo `morning.yml`（`dispatchMorning`，`const MORNING_REPO`）。
 - `iching` → `taiwan-stock-iching/daily.yml`（`dispatchIching`；該 repo 無 GH cron 兜底；`export function ichingSlot` 分 am／trial／pm）：pm＝`ICHING_CRON` 台北 22:30／23:30 週一~五；am＝`ICHING_AM_CRON`（`"10 23 * * 2-6"`）台北 07:10 週二~六；trial＝`ICHING_TRIAL_CRON`（`"15,45 0 * * 3-7"`）台北 08:15／08:45 週二~六。告警 tag 三班分開（`iching-dispatch-err`／`iching-am-…`／`iching-trial-…`）。測試 `test/iching.mjs`。
 - `backup` 單體班（`export function backupPipelines` 8 條／`export async function runBackup`／`export function productFresh`）：產物不新鮮才 dispatch；冪等鍵 `bkfired:<date>:<name>`、失敗 tag `bk-err-<name>`；手動 `/backup?name=…`（dry 預設 1）。TW 班（daysummary／intraday／aetf／baseline）以 `series:<date>` 為交易日守門；us 走美股日曆（mode `usDate`）。
-  - **revenue＝postmkt 月營收主觸發**（`docs/revenue-trigger.md`）：cron `"13 23 10-15 * *"`＝台北每月 11–16 日 07:13 → `postmkt`／`revenue.yml`；`mode:"revMonth"`（`data/revenue/index.json` 的 `latest` ≥ 上個月＝新鮮，`export function prevMonthOf`）；`tw:false`、`anyDay:true`、`dayWindow: REV_DAY_WINDOW`（`export function inDayWindow`，窗外零副作用）。**只有 revenue 帶 `anyDay`／`dayWindow`**。測試 `test/backup.mjs`。
+  - **revenue＝postmkt 月營收主觸發**（`docs/revenue-trigger.md`；**2026-12-10 使用者裁定改版，§6**）：cron `"13 23 * * *"`（每天 UTC 23:13＝台北隔日 07:13，toml 第 23 條、與 `BACKUP_CRONS` 鍵逐字一致）→ `postmkt`／`revenue.yml`；`dayWindow: REV_DAY_WINDOW`＝`{from:1,to:11}`（`export function inDayWindow`，**只有台北每月 1–11 日動作，窗外零 fetch／KV／dispatch**）；`mode:"revDaily"`（永遠不新鮮＝窗內**每天 dispatch 一次**，`bkfired` 保證一天一次；`latest` 只供 productDate 顯示；原 `revMonth`／`prevMonthOf` 已刪）；`tw:false`、`anyDay:true`（週末、國定假日照跑）。**只有 revenue 帶 `anyDay`／`dayWindow`**。**同分撞點（2026-12-10，一次性腳本不進 repo）**：toml 23 條逐分鐘展開 UTC 2026-12-01～2027-11-30（525,600 分，dow 依 Quartz 1＝週日～7＝週六），新 cron 觸發 365 次、與其餘 22 條同分 **0** 次（UTC 23 時既有分鐘＝:07／:47、5 的倍數、:10）；腳本自我檢驗 `10 23 * * 2-6`×`*/5 23 * * *` 一週撞點＝5（與既有記載相符）。**對跑**（`git show origin/main:worker/src/index.js` 改動前版本）：其餘 22 條 cron 的 `dispatchRoleForCron`／`backupPipelineForCron` 44 組、`scheduledRole` 一年逐分鐘 11,563,200 組、其餘 7 條 pipeline 設定逐字、`runBackup`（7 條 × 52 天 × 4 時點 × 產物 4 態 × KV 4 態 × dry × token，93,184 組）**差異皆 0**。測試 `test/backup.mjs` 20–25 段、`test/routing.mjs`。
 - `evening` 晚場協調班（`runEvening`）：台北 21:00–23:55 每 5 分，串 pm summary → diag → mktbal → aetf2 → 圖卡渲染 → `pushDailyCards` → **最後一步** `export async function pushPick2Track`。
   - **選股二追蹤名單 LINE 通知**：讀 postmkt raw main `data/pick2/track.json`（`export const PICK2_TRACK_URL`；**契約正本** postmkt `docs/pick2-score.md`「追蹤名單」節；只讀 `schema`（須 1）／`date`／`tracking`／`new_today[].{code,name,src,score}`）。守台北 22:00–23:55；`track.date` 在 4 個日曆日內（`PICK2_CATCHUP_DAYS`，含補推）、未推過、`new_today` 有效筆數 >0 才推；文字 `export function pick2TrackText`。**只走 LINE、不走 `sendAlert`**。去重鍵 `alerted:<track.date>:pick2`（TTL `PICK2_ALERTED_TTL` 5 天），**推送成功才寫**；通道未設不寫鍵；失敗不告警。測試 `test/pick2track.mjs`。
 - `health` 健檢班（`runHealthCheck`）：台北 23:50（`eve`）、09:30（`morn`），只盤點產物落地、不 dispatch。低頻班 `lastweek`／`meta` 納入 `eve`（`mode:"lowfreq"`，`export function lowFreqDue`，只在台北週一檢查）；**刻意不納 `backupPipelines`、不新增 CF cron**。
@@ -123,7 +123,7 @@
 | 角色 | 休市日行為 |
 |---|---|
 | `frame`、`sentinel`、單體班 TW 四條、`evening`、am summary 協調班 | 不跑（零 FinMind／dispatch／告警／KV） |
-| 單體班 us、revenue、`runUsCatchup` | 照跑 |
+| 單體班 us、revenue（台北 1–11 日窗內，2026-12-10 起；週末亦照跑，窗外日 `out-of-window`）、`runUsCatchup` | 照跑 |
 | `health` | 帶 `opts.marketClosed`，只留 `HEALTH_NON_TW`（us／lastweek／meta／news／morning） |
 | `morning`（06:47）、晨間圖卡 `runMorning` | **照跑、照推 LINE**（使用者裁決：晨間產品每天出） |
 | `news`、`iching` | 照跑 |
@@ -286,6 +286,6 @@ python -m pytest tests/ -q          # Python 端離線測試
 5. **`/live` 的 `ts` 可能為 `null`**：前端 `state.live` 賦值看 `j.stocks` 非空、不看 `j.ts`。量測管道 `GET /livediag`（`export function tsDiag`；節流 30 秒/次、不寫 KV）。
 6. **`/live` stale-while-revalidate**：`export async function serveLive`＋`liveRebuildInflight` 去重；量測 `/livediag` 的 `swr`（`export function liveSwrStats`，isolate 級）＋標頭 `x-swr`。**`LIVE_TTL` 維持 15（使用者裁定，結案）**。讀數陷阱：`/livediag` 常落在冷 isolate，單次全 0 不代表沒作用。工具 `tools/measure_live_swr.py`／`measure-live-swr.yml`（手動、不排程）；測試 `test/swr.mjs`。
 7. **哨兵 dispatch 失敗與 secret 缺失已接告警**：`export async function alertSecretMissing`（tag `secret-missing-sentinel`／`secret-missing-news`）；告警通道也缺時只 `console.error`、**不寫去重鍵**（`export function alertChannelReady`）。`alertJob` 去重鍵 `alerted:<date>:<tag>`。測試 `test/sentinel.mjs`。
-8. **月營收 revenue 主觸發**（`docs/revenue-trigger.md` §3）：①上個月產出後窗內即判新鮮，晚報／更正重算只靠 postmkt GH cron ②首日多數公司未申報時隔天再發③週末 dispatch 失敗不告警（iching 週六班同）④沒有「整個月沒產出」的專門告警。
+8. **月營收 revenue 主觸發**（`docs/revenue-trigger.md` §6，2026-12-10 改版）：①**台北 12 日以後一律不跑**（Worker 窗外、postmkt GH 兜底也自守 1–11 日），之後的晚報與數字更正**不會自動進當月檔**（使用者已知悉），要補只能手動 dispatch `revenue.yml` 帶 `months` ②窗內每天 dispatch（`revDaily`），月初多數公司未公布時 postmkt 照寫初版（`preliminary:true`），不告警；提早時點無回測依據 ③週末 dispatch 失敗不告警（`alertJob` 週末 skip，iching 週六班同） ④沒有「整個月沒產出」的專門告警 ⑤`revDaily` 永遠不新鮮：同日手動 `/backup?name=revenue&dry=0` 若在冷卻期（`BK_RECHECK_MS`）後再打，會走 recheck 再 dispatch 一次並發「首發後產物仍非今日」告警（排程只有一條 cron、一天只叫一次，不會自然發生）。
 
 存檔：同名節。

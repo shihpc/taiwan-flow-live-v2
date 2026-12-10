@@ -2,6 +2,8 @@
 
 建立：2026-11-13。使用者指示：「靠 taiwan-flow-live-v2 的 Worker 主動觸發、排程只當備援」。
 
+> **2026-12-10 改版（§6）**：日期窗改台北 1–11 日、cron 改每天 `13 23 * * *`、新鮮度改 `revDaily`（窗內每天 dispatch）。§2／§3 的窗、cron、`revMonth` 敘述為改版前紀錄。
+
 ## 1. 背景
 
 postmkt `.github/workflows/revenue.yml`（月營收 Beat／Miss，規格 `postmkt/docs/revenue-beatmiss.md`）原本只有 GitHub cron
@@ -70,3 +72,49 @@ postmkt `.github/workflows/revenue.yml`（月營收 Beat／Miss，規格 `postmk
   雲端 session 連不到 workers.dev）回 `{"dry":true,"name":"revenue","fresh":true,"productDate":"2026-10"}`。窗外日的 `out-of-window` 未線上實測（要等 11/17 起），
   以測試為依據。
 - 6：✅ 台北 2026-11-14（六）07:13 首次觸發，`/jobs`（使用者 09:03 台北開啟）記錄 `{"t":"07:13","n":"revenue","r":"fresh","x":"2026-10"}`——準點、週六照跑、判新鮮未 dispatch，與預期相符。**本案結案。**
+
+## 6. 2026-12-10 改版：每月台北 1–11 日每天 dispatch、11 日後停止
+
+### 6.1 使用者裁定（2026-12-10；postmkt 側登錄於 `postmkt/docs/revenue-beatmiss.md` §8）
+
+1. 每月**台北 1 日到 11 日每天執行**（本 Worker 主觸發與 postmkt GH cron 兜底都是），**11 日後全部停止**。使用者已被告知代價：
+   11 日後的晚報與更正永遠不會進當月檔（實例：10 月檔 11/14 兜底班仍有變動，7769 鴻勁 149→150、Miss 13→12），仍選擇停在 11 日；
+   要補只能手動 `workflow_dispatch` 帶 `months`。
+2. 已公布家數不到一半也寫初版（postmkt 端，畫面標 N/150）。
+3. 提早時點無回測依據（回測進場點是 10 日申報期限後），畫面「AI 研判，未經回測，非保證」不變。
+
+### 6.2 設計（取代 §2 的日期窗、cron 與新鮮度模式；其餘沿用）
+
+- `export const REV_DAY_WINDOW` 改 `{ from: 1, to: 11 }`（原 11–16）。
+- cron 改 `"13 23 * * *"`＝每天 UTC 23:13＝**台北隔日 07:13**（`wrangler.toml` 第 23 條、`BACKUP_CRONS` 鍵完全一致，**crons 仍 23 條**）。
+  窗判定看台北日：UTC 某月最後一天 23:13＝台北次月 1 日→進窗；UTC 10 日 23:13＝台北 11 日→進窗；UTC 11 日 23:13＝台北 12 日→出窗。
+  窗外日由 `runBackup` 的 `dayWindow` 守門回 `{skipped:"out-of-window"}`，零 fetch／零 KV／零 dispatch（一年約 6 成的喚醒是這種空轉，成本＝一次 isolate 喚醒）。
+- 新鮮度模式改 **`revDaily`**：`productFresh` 一律回 `false`＝窗內**每天 dispatch 一次**（初版每日更新、11 日那班把初版轉正式）；
+  `runBackup` 照舊抓 `data/revenue/index.json`，`latest` 只用於 `productDate` 顯示與 log。冪等仍靠 `bkfired:<date>:revenue`（一天一次）。
+  原 `revMonth` 分支與 `prevMonthOf` 已無人使用，一併刪除（既有其他班的模式 `date`／`genToday`／`usDate` 未動）。
+- `tw:false`＋`anyDay:true` 不變：週末與國定假日照跑；`scheduled` handler 的休市守門只套 `tw:true` 的班。
+- postmkt `revenue.yml` 兜底 cron 改每天 `30 23 * * *`，第一步台北日期守門在 schedule／push 事件且台北日 >11 時跳過其餘步驟
+  （`workflow_dispatch` 不受守門，所以本 Worker 的 dispatch 不會被擋）。
+
+### 6.3 驗收條件
+
+1. `worker/test/*.mjs` 全部通過；`test/backup.mjs` 涵蓋：設定（`revDaily`、窗 1–11、cron 與 toml 一致、toml 23 條）、`inDayWindow`（1／11 進、12／16／31 出）、
+   `productFresh` revDaily 恆 false、`runBackup`（1、11 日 dispatch；即使 `latest` 已是上個月仍 dispatch；12、16、31 日 `out-of-window` 零副作用；週末照跑；
+   同日第二次 `already-fired`、隔日再 dispatch；`dry` 回 `wouldDispatch`；無 token）、`scheduled` 真入口以 UTC 時刻驅動的跨日／跨月／跨年進出窗、
+   國定假日（2026-10-09）照 dispatch 且同日 daysummary 被休市守門擋。`test/routing.mjs` 更新 cron→角色對照表並斷言舊 cron 已不存在。
+2. 同分撞點：一年逐分鐘展開，新 cron 與其餘 22 條同分 0 次（結果記於 CLAUDE.md）。
+3. 對跑 `origin/main`：其餘 22 條 cron 的 `dispatchRoleForCron`／`backupPipelineForCron`、`scheduledRole`（一年逐分鐘）、其餘 7 條 pipeline 的設定與 `runBackup` 行為差異 0。
+4. 上線後（**本批未做，需 push＋`worker-deploy` 成功後**）：`GET /backup?name=revenue`（dry）在台北 1–11 日回 `wouldDispatch:true`、12 日起回 `out-of-window`；
+   台北 2027-01-01 07:13 起 `/jobs` 可見 `revenue` `fired#1`，並在 postmkt 有對應的 workflow_dispatch run。
+
+### 6.4 實作結果（2026-12-10，本機，未 push）
+
+- `worker/test/*.mjs` 31 支：29 支全過；`holidays2.mjs`（10 項）與 `adminkey.mjs`（1 項）的**對跑段**在完整 clone 下失敗，
+  **改動前的 `origin/main` 也是同樣的 10＋1 項失敗**（以 `git stash` 回到改動前實跑確認），屬既有問題、與本批無關
+  （CI 為淺 clone，這兩段印 WARN 略過）。
+- 撞點與對跑結果見 CLAUDE.md「revenue＝postmkt 月營收主觸發」條。
+
+### 6.5 已知限制
+
+見 CLAUDE.md「已知限制／坑」第 8 條（12 日後不更正、月初家數少、週末 dispatch 失敗不告警、無整月沒產出告警、手動 dry=0 冷卻後會 recheck）。
+
