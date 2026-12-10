@@ -115,6 +115,32 @@ const NOON = fx("report-noon-20261210"), EVE = fx("report-evening-20261210");
   // 註解內的範例不會被讀成內容
   const cm = N((h) => h.replace("<body>", '<body><!-- <section id="sec-plan"><div class="side"><span class="tg long">多單</span><ul><li><b>夜盤</b>：範例 99,999</li></ul></div></section> -->'));
   chk("HTML 註解先剝除", cm.t === base);
+  // 第二輪驗收 N1：多一張表、表頭兩欄都符合 → 逐表找、恰一欄才採用
+  const extra = E((h) => h.replace(/(<section[^>]*id="sec-delta"[\s\S]*?)(<div class="poswrap">|<table)/, '$1<table class="pos"><thead><tr><th>項目</th><th>終值</th></tr></thead><tbody><tr><td>上櫃</td><td>+30.29</td></tr></tbody></table>$2'));
+  chk("delta 節前面多一張表仍取對終值", extra.p.inst.total === "−69.14" && extra.p.inst.note === "回修 +5.78", JSON.stringify(extra.p.inst));
+  const two1 = N((h) => h.replace(/<th>12\/9<\/th>/, "<th>12/9 初值</th>"));
+  chk("午報兩欄都含初值 → 以當日 M/D 那欄為準", two1.p.inst.total === "−74.92", JSON.stringify(two1.p.inst));
+  const two2 = N((h) => h.replace("12/10 初值", "本日初值").replace(/<th>12\/9<\/th>/, "<th>前日初值</th>"));
+  chk("午報兩欄都含初值且無當日 M/D → 省略", two2.p.inst.total === null && !two2.t.includes("上市合計"), JSON.stringify(two2.p.inst));
+  const two3 = E((h) => h.replace("<th>午報初值</th>", "<th>前一日終值</th>"));
+  chk("晚報兩欄含終值 → 取恰為「終值」那欄", two3.p.inst.total === "−69.14", JSON.stringify(two3.p.inst));
+  const dupRow = N((h) => h.replace(/(<tr><td><b>上市合計)/, "<tr><td><b>上市合計（前日修正）</b></td><td>−1.00</td><td>−2.00</td><td>x</td></tr>$1"));
+  chk("目標列不只一列 → 省略", dupRow.p.inst.total === null, JSON.stringify(dupRow.p.inst));
+  // N2：列首標籤只接受標點或括號開頭的後綴
+  const tgt = N((h) => h.replace("<li><b>夜盤</b>", "<li><b>夜盤目標</b>：39,268</li>\n<li><b>夜盤</b>"));
+  chk("「夜盤目標」不會被當成夜盤", tgt.t === base, tgt.t);
+  const aft = N((h) => h.replace("<li><b>停損</b>", "<li><b>停損後</b>：反手</li>\n<li><b>停損</b>"));
+  chk("「停損後」不會被當成停損", aft.t === base, aft.t);
+  // 其他：class 與文字相反、名單某列解析不出、colspan 與資料列並存、相對午報雜字
+  const rev = N((h) => h.replace('<span class="tg long">多單', '<span class="tg short">多單').replace('<span class="tg short">空單', '<span class="tg long">空單'));
+  chk("class 與文字相反 → 見全文", rev.p.plan === null && rev.t.includes("期指策略：見全文"), rev.t);
+  const half = E((h) => h.replace("（6510）", "(6510)"));
+  chk("某列代號解析不出 → 整側省略", half.p.picks.in === null && half.p.picks.out.length === 1 && !half.t.includes("資金流入側"), JSON.stringify(half.p.picks));
+  const both = E((h) => h.replace(/(<h3[^>]*>\s*資金流入側[\s\S]*?<tbody>)/, '$1<tr><td colspan="4">今日無新增個股</td></tr>'));
+  chk("colspan 列與資料列並存 → 以資料列為準", both.p.picks.in.length === 8, JSON.stringify(both.p.picks));
+  chk("相對午報少句號不帶進雜字", E((h) => h.replace("<b>相對午報：維持。</b>", "<b>相對午報：維持</b>")).p.rel === "維持");
+  chk("相對午報：由 X 調整為 Y", E((h) => h.replace("相對午報：維持。", "相對午報：由觀望調整為觀望偏空。")).p.rel === "由觀望調整為觀望偏空");
+  chk("相對午報非固定句型 → 不採用", E((h) => h.replace("相對午報：維持。", "相對午報：見下文說明。")).p.rel === null);
   chk("相對午報寫在粗體外也取到", E((h) => h.replace("<b>相對午報：維持。</b>", "<b>相對午報</b>：維持。")).p.rel === "維持");
 }
 // ---- pushReport：時窗、去重、非今日不推、LINE 失敗不寫鍵 ----

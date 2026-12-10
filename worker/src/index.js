@@ -1712,14 +1712,16 @@ export function parseReport(html, kind) {
   const em = /第\s*(\d{1,4})\s*期/.exec(dlText);
   const view = rpSection(cur, cfg.view);
   const bm = /<p class="bias[^"]*">\s*<span class="tg[^"]*">\s*([^<]{1,12}?)\s*<\/span>/.exec(view);
-  const rm = kind === "evening" ? /相對午報\s*[：:]\s*([^。；;，,（(]{1,30})/.exec(rpText(view)) : null;
+  // 相對午報只收固定句型（維持／由 X 調整為 Y），其餘不採用
+  const rm = kind === "evening" ? /相對午報\s*[：:]\s*(維持|由\s?[^\s。；;，,（(]{1,6}\s?調整為\s?[^\s。；;，,（(]{1,6})/.exec(rpText(view.replace(/<\/(?:b|strong)>/g, " "))) : null;
   // 期指策略：每個 .side 以 tg 的 long／short 判定多空；不是恰好多、空各一 → plan=null（文字改寫「見全文」）
   const sides = [];
   for (const blk of rpSection(cur, "sec-plan").split(/<div class="side\b[^"]*">/).slice(1)) {
-    const nm = /<span class="tg[^"]*\b(long|short)\b[^"]*">/.exec(blk);
-    if (!nm) { sides.push(null); continue; }
+    const nm = /<span class="tg[^"]*\b(long|short)\b[^"]*">\s*([^<]{0,8})/.exec(blk);
+    // class 與文字須相符（long 配「多」、short 配「空」），否則視為認不出
+    if (!nm || !nm[2].includes(nm[1] === "long" ? "多" : "空") || nm[2].includes(nm[1] === "long" ? "空" : "多")) { sides.push(null); continue; }
     const side = { dir: nm[1], name: nm[1] === "long" ? "多單" : "空單", night: null, day: null, stop: null };
-    for (const li of blk.matchAll(/<li[^>]*>\s*<(?:b|strong)>\s*(夜盤|日盤|停損)[^<]{0,20}<\/(?:b|strong)>([\s\S]*?)<\/li>/g)) {
+    for (const li of blk.matchAll(/<li[^>]*>\s*<(?:b|strong)>\s*(夜盤|日盤|停損)(?:[：:（(／/\s][^<]{0,20})?<\/(?:b|strong)>([\s\S]*?)<\/li>/g)) {
       const t = rpText(li[2]).replace(/^（[^）]*）/, "").replace(/^[：:]\s*/, "");
       const k = li[1] === "夜盤" ? "night" : li[1] === "日盤" ? "day" : "stop";
       if (t && side[k] === null) side[k] = rpClip(t, REPORT_LINE_MAX);
@@ -1730,28 +1732,36 @@ export function parseReport(html, kind) {
   const plan = planOk ? (sides[0].dir === "long" ? sides : [sides[1], sides[0]]) : null;   // 固定多單在前
   // 法人：以表頭文字找欄（午報「初值」或當日 M/D；晚報「終值」；期貨與籌碼表找當日 M/D），找不到就省略
   const NUM = /^[+−-]?[\d,]+(\.\d+)?$/;
-  const tables = (secHtml, cls) => [...secHtml.matchAll(new RegExp(`<table class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</table>`, "g"))].map((m) => rpRows(m[1]));
-  const cell = (rows, colTest, rowTest) => {
-    if (!rows || !rows.length) return null;
-    const ci = rows[0].findIndex((h, i) => i > 0 && colTest(h));
-    const row = ci > 0 ? rows.slice(1).find((r) => r.length > ci && rowTest(r[0])) : null;
-    return row && NUM.test(row[ci]) ? row[ci] : null;
+  const tables = (secHtml) => [...secHtml.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].map((m) => rpRows(m[1]));
+  // 逐張表處理：目標列須在該表恰好一列，欄須在該表表頭恰好一欄符合（colTests 依序嘗試），否則省略。回 {v, row}。
+  const cell = (tbs, colTests, rowTest) => {
+    for (const rows of tbs || []) {
+      if (!rows || rows.length < 2) continue;
+      const hit = rows.slice(1).filter((r) => r.length >= 2 && rowTest(r[0]));
+      if (!hit.length) continue;
+      if (hit.length !== 1) return null;
+      for (const ct of colTests) {
+        const cols = rows[0].map((h, i) => (i > 0 && ct(h) ? i : -1)).filter((i) => i > 0);
+        if (cols.length > 1) return null;
+        if (cols.length === 1) return hit[0].length > cols[0] && NUM.test(hit[0][cols[0]]) ? { v: hit[0][cols[0]], row: hit[0] } : null;
+      }
+      return null;
+    }
+    return null;
   };
+  const val = (x) => (x ? x.v : null);
   const isToday = (h) => h === md || h.startsWith(`${md} `) || h.startsWith(`${md}（`);
   const isFtx = (x) => x.includes("外資") && x.includes("台指期");
   const inst = { total: null, note: null, ftx: null };
   if (kind === "noon") {
-    const tb = tables(rpSection(cur, "sec-inst"), "inst");
-    inst.total = cell(tb[0], (h) => h.includes("初值") || isToday(h), (x) => x.startsWith("上市合計"));
-    inst.ftx = cell(tb[1], isToday, isFtx);
+    const tb = tables(rpSection(cur, "sec-inst"));
+    inst.total = val(cell(tb, [isToday, (h) => h.includes("初值")], (x) => x.startsWith("上市合計")));
+    inst.ftx = val(cell(tb, [isToday], isFtx));
   } else {
-    const dr = rpRows(rpSection(cur, "sec-delta"));
-    inst.total = cell(dr, (h) => h.includes("終值"), (x) => x.startsWith("上市合計"));
-    if (inst.total !== null) {
-      const row = dr.slice(1).find((r) => r[0] && r[0].startsWith("上市合計"));
-      inst.note = (row || []).find((c) => /^(無回修|回修 [+−-]?[\d,.]+)$/.test(c)) || null;
-    }
-    inst.ftx = cell(rpRows(rpSection(cur, "sec-chips")), isToday, isFtx);
+    const a = cell(tables(rpSection(cur, "sec-delta")), [(h) => h === "終值" || h.startsWith("終值（"), (h) => h.includes("終值")], (x) => x.startsWith("上市合計"));
+    inst.total = val(a);
+    if (a) inst.note = a.row.find((c) => /^(無回修|回修 [+−-]?[\d,.]+)$/.test(c)) || null;
+    inst.ftx = val(cell(tables(rpSection(cur, "sec-chips")), [isToday], isFtx));
   }
   // 個股名單（晚報）：以「資金流入側」「資金流出側」小標題定位其後第一張 picks 表；兩個小標題缺一就整段省略。
   // 只有看到 colspan 的「今日無…」列才是 0 檔（空陣列）；解析不到任何一列 → null（省略該行）。每格只取「名稱（代號）」。
@@ -1763,13 +1773,16 @@ export function parseReport(html, kind) {
       const list = (part) => {
         const t = /<table class="[^"]*\bpicks\b[^"]*">([\s\S]*?)<\/table>/.exec(part);
         if (!t) return null;
-        if (/<td[^>]*\bcolspan=[^>]*>[^<]*今日無/.test(t[1])) return [];
         const out = [];
-        for (const r of rpRows(t[1].replace(/<thead[\s\S]*?<\/thead>/, ""))) {
-          const m = r.length >= 2 && /^(.{1,14}?)\s*（\s*([0-9A-Z]{4,6})\s*）/.exec(r[0]);
-          if (m) out.push(`${m[1].trim()}（${m[2]}）`);
+        // 資料列＝≥2 格的列（表頭列的 th 不含代號，另行排除）；任何一列解析不出「名稱（代號）」→ 整側省略（不可少一檔卻看似完整）
+        for (const r of rpRows(t[1].replace(/<thead[\s\S]*?<\/thead>/, "").replace(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*?<th\b[\s\S]*?<\/tr>/g, ""))) {
+          if (r.length < 2) continue;
+          const m = /^(.{1,14}?)\s*（\s*([0-9A-Z]{4,6})\s*）/.exec(r[0]);
+          if (!m) return null;
+          out.push(`${m[1].trim()}（${m[2]}）`);
         }
-        return out.length ? out.slice(0, 12) : null;
+        if (out.length) return out.slice(0, 12);
+        return /<td[^>]*\bcolspan=[^>]*>[^<]*今日無/.test(t[1]) ? [] : null;   // 沒有任何資料列時，才採用「今日無」列
       };
       picks.in = list(sec.slice(hi, ho));
       picks.out = list(sec.slice(ho));
