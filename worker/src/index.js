@@ -2206,6 +2206,11 @@ export function alertLines(events, hm) {
   }
   return lines;
 }
+// cfg.lv_min_kinds 正規化：只接受 ≥1 的整數（數字字串可），其餘一律退回裁定值 3——避免 KV 寫壞時提醒全部消失或全部放行。
+export function lvMinKinds(v) {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return Number.isInteger(n) && n >= 1 ? n : 3;
+}
 // 事件②：連湧次產業近30分佔比 − 全日佔比 ≥ subpp（純函式）
 // cur/old = frame 物件 {code:[累計額,價], _ts, _stale?}；cl = classify map；surge = 連湧清單
 export function detectSubEvents(cur, old, cl, surge, cfg) {
@@ -3496,11 +3501,11 @@ export async function runAlerts(env, tp, frameKey, fetchFn = fetch) {
       const lv = parseLevels(await fetchJSON(LEVELS_URL, 600));
       const { cal } = await holidayCalCached();
       if (!lv) throw new Error("levels shape");
-      if (levelsFresh(lv, d, cal)) { levelsMemo = { day: d, lv }; events = events.concat(detectLevelEvents(series, hm, lv, cfg.lv_min_kinds)); }
+      if (levelsFresh(lv, d, cal)) { levelsMemo = { day: d, lv }; events = events.concat(detectLevelEvents(series, hm, lv, lvMinKinds(cfg.lv_min_kinds))); }
       else lvNote = `資料日 ${lv.date}，應為前一交易日`;
     } catch (e) {
       console.log("alerts levels:", e && e.name);
-      if (levelsMemo && levelsMemo.day === d) events = events.concat(detectLevelEvents(series, hm, levelsMemo.lv, cfg.lv_min_kinds));   // 沿用今日稍早成功的那份
+      if (levelsMemo && levelsMemo.day === d) events = events.concat(detectLevelEvents(series, hm, levelsMemo.lv, lvMinKinds(cfg.lv_min_kinds)));   // 沿用今日稍早成功的那份
       else if (tp.minute === 5 && (tp.hour === 9 || tp.hour === 10)) lvNote = "讀取失敗或格式不符";
     }
     if (lvNote) events.push({ id: `lv-stale:${d}`, once: true, msg: `技術點位檔未就緒（${lvNote}），今日點位穿越提醒可能不會送出` });

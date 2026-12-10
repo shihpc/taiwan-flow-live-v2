@@ -1,7 +1,7 @@
 // 第九期：離線提醒——事件判定/去重/通道 離線單元測試（無需 token，mock KV/fetch）
 // 執行：cd worker && node test/alerts.mjs
 import { detectIdxEvent, detectSubEvents, dedupAlerts, webhookRequest, sendAlert, runAlerts,
-  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo, alertLines } from "../src/index.js";
+  lineRequest, handleLineWebhook, parseLevels, prevTradingDayISO, levelsFresh, detectLevelEvents, LEVELS_URL, parseHolidayCal, _resetLevelsMemo, alertLines, lvMinKinds } from "../src/index.js";
 
 let pass = 0, fail = 0;
 function chk(name, ok, detail) {
@@ -289,6 +289,9 @@ const LV_DOC = { schema: 1, generated_at: "2026-12-08T13:10:00Z", symbol: "TAIEX
   const mix = alertLines(open.concat([{ id: "sub:x", msg: "其他事件" }]), "09:00");
   chk("與其他事件並列不受影響", mix.length === 2 && mix[1] === "[台股提醒 09:00] 其他事件", mix.join(" | "));
   chk("空清單", alertLines([], "09:00").length === 0);
+  // 門檻設定防呆：只收 ≥1 的整數，其餘退回 3
+  const mkv = [[undefined, 3], [null, 3], [3, 3], [1, 1], [2, 2], ["2", 2], [6, 6], [0, 3], [-5, 3], ["abc", 3], ["", 3], [false, 3], [true, 3], [{}, 3], [[], 3], [2.5, 3], [NaN, 3], [Infinity, 3]];
+  chk("lvMinKinds 正規化", mkv.every(([v, want]) => lvMinKinds(v) === want), JSON.stringify(mkv.map(([v]) => lvMinKinds(v))));
 }
 
 // ---- runAlerts 整合：事件③（mock KV + 依網址回應的 fetch）----
