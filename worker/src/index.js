@@ -1464,7 +1464,12 @@ export function summarySources(env) {
 // 單場觸發：token 守門 → 交易日守門 → 冪等 → 產物防重 → 三源/單源就緒 → dispatch(slot)。
 // opts.getProduct 供晚場協調班注入共用快取（同一次喚醒 postmkt.json 只抓一次）；
 // opts.dry 只回決策不真發（/sumcheck 端點與測試用）。
+// 2026-12-11 停用（使用者 2026-12-10 裁定停掉 postmkt AI 彙總、不再用 Anthropic API 計費功能；
+// postmkt 已刪 summary.yml）：am 窗與晚場協調班照常喚醒，本函式一律回 disabled、
+// 零 fetch／KV／dispatch／告警。其餘邏輯原樣保留，改回 false 即復活（需 postmkt 同步還原 workflow）。
+export const SUMMARY_DISABLED = true;
 export async function runSummaryDispatch(env, tp, slot, fetchFn = fetch, opts = {}) {
+  if (SUMMARY_DISABLED && !opts.summaryForce) return { slot, skipped: "disabled" };   // summaryForce：僅供單元測試驗原邏輯
   if (!env.GH_DISPATCH_TOKEN) return { slot, skipped: "no-token" };
   const today = tp.date;
   if (slot === "pm") {
@@ -2172,7 +2177,6 @@ export function healthTargets(env) {
       { name: "diag",       url: `${POSTMKT_BASE}/data/diag/diag.json`,                  field: "date",         mode: "date" },
       { name: "mktbal",     url: `${POSTMKT_BASE}/data/market_balance_history.json`,     field: "latest_date",  mode: "date" },
       { name: "news",       url: NEWS,                           field: "generated_at", mode: "genToday" },
-      { name: "summary-pm", url: `${POSTMKT_BASE}/data/summary/{ymd}-pm.json`,           field: null,           mode: "exists" },
       // 低頻班（見上方 lowFreqDue）：非該檢查的日子由 runHealthCheck 濾掉，不抓也不計入 checked
       { name: "lastweek",   url: `${V2}/lastweek.json`,          field: "generated_at", mode: "lowfreq" },
       { name: "meta",       url: `${V2}/classify.json`,          field: "generated_at", mode: "lowfreq" },
@@ -2182,7 +2186,6 @@ export function healthTargets(env) {
       // us（2026-08-13 改 usDate）：資料日 ≥ 最近預期美股交易日才算落地（美國國定假日會誤報
       // 一次 stale 告警，屬可接受誤差——與 gradeMarket 對台股假日同一套簡化立場）
       { name: "us",         url: `${V2}/us.json`,                field: "date",         mode: "usDate" },
-      { name: "summary-am", url: `${POSTMKT_BASE}/data/summary/{ymd}-am.json`,           field: null,           mode: "exists" },
     ],
   };
 }

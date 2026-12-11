@@ -406,7 +406,10 @@ for (const R of ROLES.filter((x) => x.cron.trim().split(/\s+/)[4] === "*")) {
     ["taiwan-flows", "postmkt.json", "baseline.json"].every((x) => heP.some((u) => u.includes(x))), heP.join(","));
   chk("fail-open 壞檔：eve 健檢照舊讀 series", he.kv.some((o) => o.includes(`series:${d}`)), he.kv.join(","));
   const am = await run(worker, { cron: "50,55 22 * * *", at: `${d}T06:50`, cal: "404" });
-  chk("fail-open 404：am summary 照讀 sumfired", am.kv.some((o) => o.includes("sumfired:")), am.kv.join(","));
+  // 2026-12-11 起 am summary 協調班停用（SUMMARY_DISABLED）：06:50 窗在行事曆 404 時照常喚醒，但 summary 一律 disabled，
+  // 原「照讀 sumfired」斷言已無對象；改守「停用後零 sumfired／零 summary.yml dispatch」。
+  chk("am 窗（summary 停用）：不讀 sumfired、不 dispatch summary.yml",
+    !am.kv.some((o) => o.includes("sumfired:")) && !am.fetches.some((u) => u.includes("/summary.yml/")), `${am.kv.join(",")} | ${am.fetches.join(",")}`);
 }
 
 console.log(`holidays2: ${pass} passed, ${fail} failed${OLD ? "" : "（對跑略過）"}`);
