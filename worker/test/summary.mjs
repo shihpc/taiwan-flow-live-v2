@@ -101,31 +101,42 @@ const READY_PM = {
   [S.news]: { generated_at: "2026-07-21T22:00:00+08:00" },
 };
 
+// 2026-12-11 停用：預設（不帶 summaryForce）一律 disabled、零網路、零 KV；以下 1)–8) 帶 summaryForce 驗原邏輯
+{
+  const spy = [];
+  const kv = TRADING_KV();
+  const outPm = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm", mkFetch(READY_PM, spy));
+  const outAm = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv },
+    { date: "2026-07-21", hour: 7, minute: 5, dow: 2 }, "am", mkFetch({}, spy));
+  chk("停用：pm/am 皆 disabled＋零網路＋零 KV寫入",
+    outPm.skipped === "disabled" && outAm.skipped === "disabled" && spy.length === 0
+      && kv._m.get("sumfired:20260721:pm") === undefined && kv._m.get("sumfired:20260721:am") === undefined);
+}
 // 1) 無 token → 靜默
 {
-  const out = await runSummaryDispatch({ ...ENV_BASE, FLOW_KV: TRADING_KV() }, TP, "pm", mkFetch(READY_PM));
+  const out = await runSummaryDispatch({ ...ENV_BASE, FLOW_KV: TRADING_KV() }, TP, "pm", mkFetch(READY_PM), { summaryForce: true });
   chk("pm 無 token → skipped", out.skipped === "no-token");
 }
 // 2) pm 非交易日（無 series）→ skip
 {
-  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: fakeKV() }, TP, "pm", mkFetch(READY_PM));
+  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: fakeKV() }, TP, "pm", mkFetch(READY_PM), { summaryForce: true });
   chk("pm 非交易日 → skipped", out.skipped === "non-trading-day");
 }
 // 3) am 週末（dow 6）→ skip；平日不看 series
 {
   const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: fakeKV() },
-    { date: "2026-07-25", hour: 7, minute: 5, dow: 6 }, "am", mkFetch({}));
+    { date: "2026-07-25", hour: 7, minute: 5, dow: 6 }, "am", mkFetch({}), { summaryForce: true });
   chk("am 週末 → skipped", out.skipped === "non-trading-day");
   const out2 = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: fakeKV() },
     { date: "2026-07-21", hour: 7, minute: 5, dow: 2 }, "am",
-    mkFetch({ [S.morning]: { generated_at: "2026-07-21T07:01:00+08:00" } }));
+    mkFetch({ [S.morning]: { generated_at: "2026-07-21T07:01:00+08:00" } }), { summaryForce: true });
   chk("am 平日無 series 不被擋（06-08 時 series 未誕生）", out2.fired === true);
 }
 // 4) 冪等：sumfired 已記 → skip
 {
   const spy = [];
   const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: TRADING_KV({ "sumfired:20260721:pm": "fired" }) },
-    TP, "pm", mkFetch(READY_PM, spy));
+    TP, "pm", mkFetch(READY_PM, spy), { summaryForce: true });
   chk("pm 已 fired → skipped＋不打網路", out.skipped === "already-fired" && spy.length === 0);
 }
 // 5) 產物防重：線上已有本場檔 → 補記 KV、不 dispatch
@@ -133,7 +144,7 @@ const READY_PM = {
   const spy = [];
   const kv = TRADING_KV();
   const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm",
-    mkFetch({ ...READY_PM, [SUM_URL]: { slot: "pm" } }, spy));
+    mkFetch({ ...READY_PM, [SUM_URL]: { slot: "pm" } }, spy), { summaryForce: true });
   chk("pm 已產出 → skipped already-produced", out.skipped === "already-produced");
   chk("已產出 → 補記 KV＋零 dispatch", JSON.parse(kv._m.get("sumfired:20260721:pm")).s === "produced" && spy.length === 0);
 }
@@ -142,7 +153,7 @@ const READY_PM = {
   const spy = [];
   const kv = TRADING_KV();
   const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm",
-    mkFetch({ ...READY_PM, [S.postmkt]: { date: "2026-07-20" } }, spy));
+    mkFetch({ ...READY_PM, [S.postmkt]: { date: "2026-07-20" } }, spy), { summaryForce: true });
   chk("pm 未齊 → waiting=[postmkt]", Array.isArray(out.waiting) && out.waiting.includes("postmkt-not-today"));
   chk("未齊 → KV 不記＋不 dispatch", kv._m.get("sumfired:20260721:pm") === undefined && spy.length === 0);
 }
@@ -150,7 +161,7 @@ const READY_PM = {
 {
   const spy = [];
   const kv = TRADING_KV();
-  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm", mkFetch(READY_PM, spy));
+  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm", mkFetch(READY_PM, spy), { summaryForce: true });
   chk("pm 全齊 → fired", out.fired === true);
   chk("dispatch 打 summary.yml", spy[0]?.url.includes("/postmkt/actions/workflows/summary.yml/dispatches"), spy[0]?.url);
   chk("dispatch body 帶 slot=pm", spy[0]?.body === JSON.stringify({ ref: "main", inputs: { slot: "pm" } }), spy[0]?.body);
@@ -160,7 +171,7 @@ const READY_PM = {
 {
   const spy = [];
   const kv = TRADING_KV();
-  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm", mkFetch(READY_PM, spy), { dry: true });
+  const out = await runSummaryDispatch({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv }, TP, "pm", mkFetch(READY_PM, spy), { dry: true, summaryForce: true });
   chk("dry → wouldDispatch＋零副作用", out.wouldDispatch === true && spy.length === 0 && kv._m.get("sumfired:20260721:pm") === undefined);
 }
 
@@ -225,14 +236,16 @@ const diag = pipes.find((p) => p.name === "diag");
   };
   const out = await runEvening({ ...ENV_BASE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv },
     { date: "2026-07-21", hour: 22, minute: 5, dow: 2 }, mkFetch(byUrl, spy));
-  chk("evening: summary fired", out.summary?.fired === true);
+  // 2026-12-11 起 summary 停用（SUMMARY_DISABLED）：晚場鏈照跑、summary 一律 disabled、不打 summary.yml
+  chk("evening: summary disabled", out.summary?.skipped === "disabled", JSON.stringify(out.summary));
   chk("evening: diag fired", out.diag?.fired === true);
   chk("evening: mktbal 等 diag", out.mktbal?.waiting === "dep");
   chk("evening: aetf2 fired（22:05 > 21:45）", out.aetf2?.fired === true);
   // 2026-08-09 新增第 4 步：圖卡渲染主觸發（台北 22:00 起，見 runCardsRender）
   chk("evening: cards-render fired（22:05 > 22:00）", out.cardsRender?.fired === true, JSON.stringify(out.cardsRender));
   const dispatched = spy.filter((s) => s.url.includes("/dispatches")).map((s) => s.url);
-  chk("evening: 恰 4 個 dispatch（summary/diag/aetf2/cards）", dispatched.length === 4, dispatched.join(" | "));
+  chk("evening: 恰 3 個 dispatch（diag/aetf2/cards）", dispatched.length === 3, dispatched.join(" | "));
+  chk("evening: 不 dispatch summary.yml", !dispatched.some((u) => u.includes("summary.yml")), dispatched.join(" | "));
   chk("evening: cards.yml dispatch 對本 repo",
     dispatched.some((u) => u.includes("/shihpc/taiwan-flow-live-v2/actions/workflows/cards.yml/")), dispatched.join(" | "));
 }

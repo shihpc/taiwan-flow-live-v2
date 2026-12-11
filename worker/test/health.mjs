@@ -52,15 +52,15 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 
 // ---- 檢查表 ----
 {
-  chk("eve 十二項（十日常＋lastweek/meta 兩低頻）", T.eve.length === 12, String(T.eve.length));
+  chk("eve 十一項（九日常＋lastweek/meta 兩低頻；2026-12-11 summary-pm 隨 postmkt 彙總停用移出）", T.eve.length === 11, String(T.eve.length));
   chk("兩低頻班掛 eve（非 morn）且 mode=lowfreq",
     ["lastweek", "meta"].every((n) => T.eve.find((t) => t.name === n)?.mode === "lowfreq") &&
     !T.morn.some((t) => t.mode === "lowfreq"));
-  chk("morn 三項（morning/us/summary-am）", T.morn.length === 3 && T.morn.map((t) => t.name).join(",") === "morning,us,summary-am");
+  chk("morn 兩項（morning/us；summary-am 2026-12-11 移出）", T.morn.length === 2 && T.morn.map((t) => t.name).join(",") === "morning,us");
   chk("eve 涵蓋哨兵事件驅動類（recheck 管不到的）",
     ["flows", "postmkt", "news"].every((n) => T.eve.some((t) => t.name === n)));
-  chk("summary 兩場用 exists 模式（當日檔存在即可）",
-    T.eve.find((t) => t.name === "summary-pm").mode === "exists" && T.morn.find((t) => t.name === "summary-am").mode === "exists");
+  chk("summary-pm／summary-am 不在檢查表（postmkt AI 彙總已停用）",
+    !ALL.some((t) => t.name === "summary-pm" || t.name === "summary-am"));
   chk("跨 repo URL 正確（flows/postmkt/news 各自 raw）",
     T.eve.find((t) => t.name === "flows").url.includes("/shihpc/taiwan-flows/") &&
     T.eve.find((t) => t.name === "postmkt").url.includes("/shihpc/postmkt/") &&
@@ -70,7 +70,8 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 // ---- URL 佔位代入 ----
 {
   const intra = T.eve.find((t) => t.name === "intraday");
-  const sumpm = T.eve.find((t) => t.name === "summary-pm");
+  // exists 模式／{ymd} 佔位目前無檢查項使用（summary 移出後），以合成項保留驗證
+  const sumpm = { name: "x-exists", url: "https://example.invalid/summary/{ymd}-pm.json", field: null, mode: "exists" };
   chk("{date} 代入 YYYY-MM-DD", healthUrl(intra, "2026-07-20").endsWith("/intraday/2026-07-20.json"), healthUrl(intra, "2026-07-20"));
   chk("{ymd} 代入 YYYYMMDD", healthUrl(sumpm, "2026-07-20").endsWith("/summary/20260720-pm.json"), healthUrl(sumpm, "2026-07-20"));
 }
@@ -94,9 +95,9 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
     const v = healthVerdict(byName.us, { date: "2026-07-16", generated_at: "2026-07-20T05:10:00+08:00" }, today);
     return v.ok === false && v.at === "2026-07-16";
   })());
-  chk("exists 有檔 → ok", healthVerdict(byName["summary-pm"], { any: 1 }, today).ok === true);
+  chk("exists 有檔 → ok", healthVerdict({ name: "x-exists", field: null, mode: "exists" }, { any: 1 }, today).ok === true);
   chk("exists 無檔 → 不 ok、at=null", (() => {
-    const v = healthVerdict(byName["summary-pm"], null, today);
+    const v = healthVerdict({ name: "x-exists", field: null, mode: "exists" }, null, today);
     return v.ok === false && v.at === null;
   })());
   chk("抓不到檔 → 不 ok、at=null", healthVerdict(byName.baseline, null, today).at === null);
@@ -161,7 +162,7 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 {
   const alerts = [];
   const out = await runHealthCheck(ALERT_ENV(fakeKV()), TP, "eve", mkFetch([], alerts));
-  chk("無 series → 不跳過、照樣盤點", out.skipped === undefined && out.checked === 12, JSON.stringify(out.skipped));
+  chk("無 series → 不跳過、照樣盤點", out.skipped === undefined && out.checked === 11, JSON.stringify(out.skipped));
   chk("無 series → noSeries 旗標", out.noSeries === true);
   chk("無 series → 照樣告警且標註可能休市/故障", alerts.length === 1 && alerts[0].includes("無盤中 series"), alerts[0]);
 }
@@ -176,7 +177,7 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
   const alerts = [], kv = TRADING_KV();
   const names = T.eve.map((t) => t.name);
   const out = await runHealthCheck(ALERT_ENV(kv), TP, "eve", mkFetch(names, alerts));
-  chk("全綠 → missing 空", out.missing.length === 0 && out.checked === 12, JSON.stringify(out.missing));
+  chk("全綠 → missing 空", out.missing.length === 0 && out.checked === 11, JSON.stringify(out.missing));
   chk("全綠 → 不告警", alerts.length === 0);
   const ev = JSON.parse(kv._m.get(jobstatKey("2026-07-20")));
   chk("全綠 → jobstat 記 all-ok＋時分", ev.length === 1 && ev[0].r === "all-ok" && ev[0].t === "23:50" && ev[0].n === "health-eve", JSON.stringify(ev));
@@ -184,11 +185,11 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 // 3) 缺件 → 告警一則，列出缺什麼；jobstat 記 missing 數
 {
   const alerts = [], kv = TRADING_KV();
-  const names = T.eve.map((t) => t.name).filter((n) => n !== "aetf" && n !== "summary-pm");
+  const names = T.eve.map((t) => t.name).filter((n) => n !== "aetf" && n !== "diag");
   const out = await runHealthCheck(ALERT_ENV(kv), TP, "eve", mkFetch(names, alerts));
   chk("缺兩件 → missing 兩項", out.missing.length === 2, JSON.stringify(out.missing));
   chk("缺件 → 發一則告警", alerts.length === 1, String(alerts.length));
-  chk("告警內容含缺件名與產物日期", alerts[0].includes("aetf(2026-07-17)") && alerts[0].includes("summary-pm(無檔)") && alerts[0].includes("2/12"), alerts[0]);
+  chk("告警內容含缺件名與產物日期", alerts[0].includes("aetf(2026-07-17)") && alerts[0].includes("diag(") && alerts[0].includes("2/11"), alerts[0]);
   chk("告警走每日去重鍵", kv._m.get(alertedKey("2026-07-20", "health-eve")) === "1");
   const ev = JSON.parse(kv._m.get(jobstatKey("2026-07-20")));
   chk("jobstat 記 missing:2＋缺件清單", ev[0].r === "missing:2" && ev[0].x.includes("aetf"), JSON.stringify(ev));
@@ -197,7 +198,7 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 {
   const alerts = [], kv = TRADING_KV();
   const out = await runHealthCheck(ALERT_ENV(kv), TP, "eve", mkFetch([], alerts), { dry: true });
-  chk("dry → 仍回完整盤點", out.checked === 12 && out.missing.length === 12);
+  chk("dry → 仍回完整盤點", out.checked === 11 && out.missing.length === 11);
   chk("dry → 不告警", alerts.length === 0);
   chk("dry → 不寫 jobstat", kv._m.get(jobstatKey("2026-07-20")) === undefined);
 }
@@ -205,18 +206,18 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 {
   const alerts = [], kv = fakeKV(), TUE = { date: "2026-07-21", dow: 2, hour: 23, minute: 50 };
   const out = await runHealthCheck(ALERT_ENV(kv), TUE, "eve", mkFetch([], alerts, TUE.date));
-  chk("週二 eve → 只查 10 項", out.checked === 10, String(out.checked));
+  chk("週二 eve → 只查 9 項", out.checked === 9, String(out.checked));
   chk("週二 eve → 缺件清單不含低頻班", !out.missing.some((m) => m.includes("lastweek") || m.includes("meta")), JSON.stringify(out.missing));
   chk("週二 eve → 告警文字不提低頻班", alerts.length === 1 && !alerts[0].includes("lastweek") && !alerts[0].includes("meta"), alerts[0]);
 }
-// 4c) 低頻班：台北週一 eve 查 12 項，只有低頻班沒落地時也叫得出來
+// 4c) 低頻班：台北週一 eve 查 11 項，只有低頻班沒落地時也叫得出來
 {
   const alerts = [], kv = TRADING_KV();
   const names = T.eve.map((t) => t.name).filter((n) => n !== "lastweek" && n !== "meta");
   const out = await runHealthCheck(ALERT_ENV(kv), TP, "eve", mkFetch(names, alerts));
-  chk("週一 eve → 查 12 項、缺的正是兩低頻班", out.checked === 12 && out.missing.length === 2 &&
+  chk("週一 eve → 查 11 項、缺的正是兩低頻班", out.checked === 11 && out.missing.length === 2 &&
     out.missing.join(",").includes("lastweek") && out.missing.join(",").includes("meta"), JSON.stringify(out.missing));
-  chk("週一 eve → 低頻班缺件會告警", alerts.length === 1 && alerts[0].includes("2/12"), alerts[0]);
+  chk("週一 eve → 低頻班缺件會告警", alerts.length === 1 && alerts[0].includes("2/11"), alerts[0]);
 }
 // 4d) 低頻班全落地 → 週一 eve 全綠不告警
 {
@@ -228,8 +229,8 @@ const mkFetch = (freshNames, alerts = [], day = TP.date) => async (u, init) => {
 {
   const alerts = [], kv = TRADING_KV();
   const out = await runHealthCheck(ALERT_ENV(kv), { ...TP, hour: 9, minute: 30 }, "morn", mkFetch(["morning"], alerts));
-  chk("morn 查三項", out.checked === 3);
-  chk("morn 缺 us/summary-am → 告警", alerts.length === 1 && alerts[0].includes("晨間健檢") && alerts[0].includes("2/3"), alerts[0]);
+  chk("morn 查兩項", out.checked === 2);
+  chk("morn 缺 us → 告警", alerts.length === 1 && alerts[0].includes("晨間健檢") && alerts[0].includes("1/2"), alerts[0]);
 }
 // 6) 同日重複健檢 → 告警去重（不重複轟炸）
 {
