@@ -114,6 +114,14 @@ postmkt `.github/workflows/revenue.yml`（月營收 Beat／Miss，規格 `postmk
   （CI 為淺 clone，這兩段印 WARN 略過）。
 - 撞點與對跑結果見 CLAUDE.md「revenue＝postmkt 月營收主觸發」條。
 
+### 6.4b 上線與首日實證（2026-12-11）
+
+- 兩 repo 於台北 2026-12-11 00:16 推上 main（使用者授權本批直接推 main）；`worker-deploy` run 48590658036 成功，Version `579e2fd9-ac73-4574-b989-b7144062251c`，部署 log 列出 `schedule: 13 23 * * *`。
+- 首次排程觸發：postmkt `revenue.yml` workflow_dispatch run 48670197257 建立於 **2026-12-10T23:13:08Z＝台北 12-11 07:13:08**（準點），守門 log「台北今日為 11 日，事件 workflow_dispatch，照常執行」，
+  產出「2026-11 已公布 150/150｜高預期Beat 11｜低預期Miss 2｜Beat 9｜Miss 8｜已寫檔」（commit `fd0a7ce`；前一晚 00:18 push 觸發那版為 141/150）。
+- 待補：`/jobs` 的 revenue `fired` 紀錄（雲端 session 連不到 workers.dev，請使用者開啟）；台北 12 日起 `out-of-window` 與 GH schedule 被守門擋下的首次實證要等 12/12；
+  初版（`preliminary:true`）首次實證要等 2027-01-01。
+
 ### 6.5 已知限制
 
 見 CLAUDE.md「已知限制／坑」第 8 條（12 日後不更正、月初家數少、週末 dispatch 失敗不告警、無整月沒產出告警、手動 dry=0 冷卻後會 recheck）。
