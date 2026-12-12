@@ -1,10 +1,14 @@
 // LINE 圖卡發送層＋排程接線（Phase B2）離線單元測試（無需 token/網路——fetch/KV 全 mock）
 // 執行：cd worker && node test/cardsend.mjs
 // 守的規格：docs/line-cards-spec.md 第 5 節（發送層）、9.3（判空/預過濾/退純文字/KV 去重）。
-import { pushDailyCards, fetchCardSources, cardSourceUrls, CARDS_PUSH_AFTER_MIN,
+import { pushDailyCards as pushDailyCardsRaw, CARDS_PUSH_DISABLED, fetchCardSources, cardSourceUrls, CARDS_PUSH_AFTER_MIN,
   alertedKey, runEvening, buildCardsData, attachCardImages, FX_ACTIVE_CARDS,
   longformImage, FX_LONGFORM_CARD, FX_NEUTRALIZE, CARDS_WAIT_UNTIL_MIN,
   jobstatKey } from "../src/index.js";
+
+// 2026-12-12 起推播停用（CARDS_PUSH_DISABLED）：以下原邏輯測試一律帶 cardsForce 驗原行為；停用本身另有測試（⑪b）。
+const pushDailyCards = (env, tp, fetchFn, opts = {}) => pushDailyCardsRaw(env, tp, fetchFn, { cardsForce: true, ...opts });
+const FORCE = { cardsForce: true };
 
 let pass = 0, fail = 0;
 function chk(name, ok, detail) {
@@ -301,7 +305,7 @@ const FULL = () => ({
   // 22:05（<22:30）喚醒：cards 一律 waiting，不碰網路——與既有 summary.mjs 整合測試同窗
   const spy = [];
   const out = await runEvening({ ...ENV_LINE, GH_DISPATCH_TOKEN: "T", FLOW_KV: TRADING_KV() },
-    { date: TODAY, hour: 22, minute: 5, dow: 2 }, mkFetch(FULL(), spy));
+    { date: TODAY, hour: 22, minute: 5, dow: 2 }, mkFetch(FULL(), spy), FORCE);
   chk("evening 22:05 → cards waiting（時間守門）", out.cards && out.cards.waiting === "before-22:30", JSON.stringify(out.cards));
   chk("evening 22:05 → 無 LINE 呼叫", lineCalls(spy).length === 0);
 }
@@ -310,7 +314,7 @@ const FULL = () => ({
   const spy = [];
   const kv = TRADING_KV();
   const out = await runEvening({ ...ENV_LINE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv },
-    TP, mkFetch(FULL(), spy));
+    TP, mkFetch(FULL(), spy), FORCE);
   chk("evening 22:30 → cards sent", out.cards && out.cards.sent === true, JSON.stringify(out.cards));
   chk("evening 22:30 → 既有四步照常回報", "summary" in out && "diag" in out && "mktbal" in out && "aetf2" in out,
     JSON.stringify(Object.keys(out)));
@@ -321,7 +325,7 @@ const FULL = () => ({
   // cards 全通道失敗：錯誤被接線層 try/catch 隔離，走 alertJob（tag cards-err ≠ 去重鍵）
   const kv = TRADING_KV();
   const out = await runEvening({ ...ENV_LINE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv },
-    TP, mkFetch(FULL(), [], { lineFailAll: true }));
+    TP, mkFetch(FULL(), [], { lineFailAll: true }), FORCE);
   chk("evening cards 失敗 → error 被隔離、不拋出", out.cards && typeof out.cards.error === "string", JSON.stringify(out.cards));
   chk("evening cards 失敗 → 既有步驟不受影響", out.aetf2 && out.aetf2.fired === true);
   chk("evening cards 失敗 → 去重鍵未寫（下輪重試）", !kv._m.has(DEDUP_KEY));
@@ -333,6 +337,25 @@ const FULL = () => ({
   const out = await runEvening({ ...ENV_LINE, GH_DISPATCH_TOKEN: "T", FLOW_KV: fakeKV() },
     { date: "2026-07-26", hour: 22, minute: 30, dow: 0 }, mkFetch(FULL(), spy));
   chk("evening 非交易日 → 整段 skip 零網路（含 cards）", out.skipped === "non-trading-day" && spy.length === 0);
+}
+
+// ---- ⑪b 停用（2026-12-12）：不帶 cardsForce → 零 fetch／KV／LINE，runEvening 其他步驟照常 ----
+{
+  chk("CARDS_PUSH_DISABLED 為 true", CARDS_PUSH_DISABLED === true);
+  const spy = [];
+  const kv = TRADING_KV();
+  const kvReads = [];
+  const kvSpy = { ...kv, get: (k, t) => { kvReads.push(k); return kv.get(k, t); } };
+  const direct = await pushDailyCardsRaw({ ...ENV_LINE, FLOW_KV: kvSpy }, TP, mkFetch(FULL(), spy));
+  chk("停用 → pushDailyCards 回 disabled", direct && direct.skipped === "disabled", JSON.stringify(direct));
+  chk("停用 → 零 fetch、零 KV 讀", spy.length === 0 && kvReads.length === 0, `fetch=${spy.length} kv=${kvReads.length}`);
+  const spy2 = [];
+  const kv2 = TRADING_KV();
+  const out = await runEvening({ ...ENV_LINE, GH_DISPATCH_TOKEN: "T", FLOW_KV: kv2 }, TP, mkFetch(FULL(), spy2));
+  chk("停用 → runEvening 22:30 cards=disabled", out.cards && out.cards.skipped === "disabled", JSON.stringify(out.cards));
+  chk("停用 → 無 LINE 呼叫、去重鍵未寫", lineCalls(spy2).length === 0 && !kv2._m.has(DEDUP_KEY));
+  chk("停用 → 圖卡渲染與 aetf2 照常", "cardsRender" in out && out.aetf2 && out.aetf2.fired === true,
+    JSON.stringify({ cardsRender: out.cardsRender, aetf2: out.aetf2 }));
 }
 
 // ---- ⑫ PNG hero（spec 3C）：manifest 當日→掛圖、非當日／缺檔→窗尾退文字版 ----
