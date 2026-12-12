@@ -1635,6 +1635,7 @@ export async function runEvening(env, tp, fetchFn = fetch, opts = {}) {
   catch (e) { out.aetf2 = { error: String((e && e.message) || e) }; }
   // 圖卡 PNG 渲染主觸發（台北 22:00，見 runCardsRender）：必須排在 pushDailyCards 之前，
   // 讓當晚的 manifest 有機會在 22:30 推播窗開啟前落地。整步 try/catch，失敗不影響推播。
+  // 2026-12-12 起推播停用（CARDS_PUSH_DISABLED），渲染照跑：入口站晚報 tab 讀這批 PNG。
   try { out.cardsRender = await runCardsRender(env, tp, fetchFn, opts); }
   catch (e) { out.cardsRender = { error: String((e && e.message) || e) }; }
   // Phase B2 附加步驟：盤後圖卡推播（pushDailyCards 內建 台北≥22:30 時間守門＋KV 去重＋
@@ -3508,7 +3509,12 @@ export function longformImage(manifest, dateISO, cardId = FX_LONGFORM_CARD) {
   return { url, preview };
 }
 
+// 停用（2026-12-12 使用者裁定：晚間 LINE 少一則，盤後圖卡改放 taiwan-stock-news 入口站「每日晚報」tab，
+// 由該頁讀 data/cards/latest/manifest.json 顯示）：晚場協調班照常喚醒，本函式一律回 disabled、零 fetch／KV／
+// LINE／告警。圖卡渲染（runCardsRender／cards.yml）照跑——入口站要用那批 PNG。其餘邏輯原樣保留，改回 false 即復活。
+export const CARDS_PUSH_DISABLED = true;
 export async function pushDailyCards(env, tp, fetchFn = fetch, opts = {}) {
+  if (CARDS_PUSH_DISABLED && !opts.cardsForce) return { name: "cards", skipped: "disabled" };   // cardsForce：僅供單元測試驗原邏輯
   const nowMin = tp.hour * 60 + tp.minute;
   // 觀測取樣（2026-08-09，修正 C）：pushDailyCards 原本完全沒呼叫 recordJob，/jobs?date= 與
   // /health?slot=eve 都查不到當晚推播結局。但晚場班每 5 分醒一次，非終局分支全記會變輪詢噪音
