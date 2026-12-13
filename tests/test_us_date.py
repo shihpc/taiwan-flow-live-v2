@@ -315,3 +315,90 @@ def test_worker_guards_block_when_date_is_majority_day():
     assert o["catchupNew"].get("fresh") is True
     assert "news-morning-4" not in o["cardsOld"]
     assert "news-morning-4" in o["cardsNew"]
+
+
+# ---------- 提早結束（2026-12-13，build_us.already_done / --done）----------
+# 原迴圈只在「date 有推進且齊」才結束；開跑前就已是最新（延遲到午後才跑的 06:10 備援班、
+# Worker 補跑班第二輪）會空跑滿 12 輪約 113 分鐘、每輪約 28 次 FinMind 呼叫。
+
+from datetime import date as _date  # noqa: E402
+from build_us import already_done, done_cli, last_expected_us_trading_date  # noqa: E402
+
+
+@pytest.mark.parametrize("today,expected", [
+    ("2026-12-13", "2026-12-11"),   # 週日 → 上週五
+    ("2026-12-14", "2026-12-11"),   # 週一 → 上週五
+    ("2026-12-15", "2026-12-14"),   # 週二 → 昨日
+    ("2026-12-16", "2026-12-15"),
+    ("2026-12-17", "2026-12-16"),
+    ("2026-12-18", "2026-12-17"),   # 週五 → 昨日
+    ("2026-12-19", "2026-12-18"),   # 週六 → 昨日（週五美股）
+])
+def test_expected_date_matches_worker_rule(today, expected):
+    assert last_expected_us_trading_date(_date.fromisoformat(today)) == expected
+
+
+def test_expected_date_same_as_worker_js():
+    """與 Worker lastExpectedUsTradingDate 逐日對照（有 node 才跑）。"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    days = [f"2026-12-{d:02d}" for d in range(1, 32)] + ["2027-01-01", "2027-01-04"]
+    js = ("import('./worker/src/index.js').then(m=>{for(const d of process.argv.slice(1))"
+          "console.log(m.lastExpectedUsTradingDate(d))})")
+    r = subprocess.run([node, "--input-type=module", "-e", js, *days], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip(f"worker 無法以 node 直接載入：{r.stderr[:200]}")
+    assert r.stdout.split() == [last_expected_us_trading_date(_date.fromisoformat(d)) for d in days]
+
+
+def _same_day(d):
+    return redate(incident() | {"date": d}, set()) if d == OLD else \
+        redate(incident() | {"date": NEW}, {r["s"] for r in all_rows(incident()["groups"])})
+
+
+def test_done_when_latest_and_complete():
+    assert already_done(_same_day(OLD), OLD) is True
+    assert already_done(_same_day(NEW), OLD) is True      # 比預期還新也算到（例：台北晚間跑）
+
+
+def test_not_done_when_behind_expected():
+    assert already_done(_same_day(OLD), NEW) is False
+
+
+def test_not_done_when_latest_but_incomplete():
+    """date 已是預期日但仍有超前列（新一日正在入庫）→ 不算完成，繼續輪詢。"""
+    doc = incident()
+    doc["date"] = pick_us_date(r["d"] for r in all_rows(doc["groups"]))   # 11-16，AAPL 超前
+    assert already_done(doc, OLD) is False
+
+
+def test_done_bad_shapes_never_raise():
+    for bad in ({}, {"date": None}, {"date": 20261116}, {"date": OLD, "groups": "x"}):
+        assert already_done(bad, OLD) is False
+
+
+def test_done_cli(tmp_path):
+    p = _write(tmp_path, _same_day(OLD))
+    assert done_cli(p, _date(2026, 11, 17)) == "yes"    # 台北週二 → 預期 11-16
+    assert done_cli(p, _date(2026, 11, 18)) == "no"     # 台北週三 → 預期 11-17，資料還在 11-16
+    assert done_cli(str(tmp_path / "nope.json"), _date(2026, 11, 17)) == "no"
+    assert done_cli(_write(tmp_path, "{not json"), _date(2026, 11, 17)) == "no"
+
+
+def test_cli_done_prints_one_line():
+    r = subprocess.run([sys.executable, "src/build_us.py", "--done"], cwd=ROOT,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout in ("yes\n", "no\n"), r.stderr
+
+
+def test_us_yml_exits_early_before_any_fetch():
+    """開跑前判斷要在迴圈（也就是第一次 build_us.py 抓資料）之前，且用 exit 0 收；迴圈內也要判。"""
+    y = (ROOT / ".github/workflows/us.yml").read_text(encoding="utf-8")
+    pre = y.index('if [ "$(python src/build_us.py --done)" = "yes" ]; then')
+    loop = y.index('for i in $(seq 1 "$ROUNDS"); do')
+    first_fetch = y.index("            python src/build_us.py\n")
+    assert pre < loop < first_fetch
+    assert "exit 0" in y[pre:loop]
+    assert '[ "$fresh" = "yes" ] && [ "$(python src/build_us.py --done)" = "yes" ]' in y[loop:]

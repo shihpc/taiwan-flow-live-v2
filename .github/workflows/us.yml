@@ -4,6 +4,9 @@ name: us
 # 2026-08-13 補上「晨間補跑班」：FinMind 常態 07:30-08:30 才入庫，05:05 主班 12 輪×10 分在
 # 06:59 耗盡搆不到入庫窗——Worker 於台北 07:00-08:05 檢查 us.json 資料日，未達預期即
 # dispatch 本 workflow（inputs.rounds=2 小輪數快跑）。本 cron 為備援 06:10 台北。
+# 2026-12-13 提早結束：開跑前 us.json 已達最近預期美股交易日且已齊 → 不呼叫 FinMind 直接結束；
+# 迴圈中途達到同一條件也結束（build_us.py --done）。原本只在「date 有推進且齊」才結束，
+# 延遲到午後才跑的備援班會空跑滿 12 輪。
 on:
   schedule:
     - cron: '10 22 * * 0-4'   # 週日~四 22:10 UTC = 06:10 台北（備援；主觸發＝Worker 05:05 新鮮度檢查 dispatch，2026-07-22 翻轉。Worker 故障日此班 +延遲仍趕 08:00 前，us 為最緊班、壓線已知）
@@ -104,6 +107,11 @@ jobs:
             gh workflow run pages.yml --ref main || true
           }
           prev=$(python -c "import json;print(json.load(open('data/us.json')).get('date') or '')" 2>/dev/null || echo '')
+          # 開跑前已是最新且已齊（延遲的備援班、補跑班撞上已到的資料）→ 不呼叫 FinMind，直接結束
+          if [ "$(python src/build_us.py --done)" = "yes" ]; then
+            echo "us.json 已達最近預期美股交易日且已齊（date=$prev），不需重抓，結束"
+            exit 0
+          fi
           for i in $(seq 1 "$ROUNDS"); do
             python src/build_us.py
             new=$(python -c "import json;print(json.load(open('data/us.json')).get('date') or '')")
@@ -113,6 +121,8 @@ jobs:
             fresh=$(python src/build_us.py --complete)
             push_now
             if [ "$new" != "$prev" ] && [ "$fresh" = "yes" ]; then echo "資料已齊：$prev → $new"; break; fi
+            # 開跑時 date 已是預期日但尚未齊（new 不會再推進）：齊了也要結束，不再空跑到輪數耗盡
+            if [ "$fresh" = "yes" ] && [ "$(python src/build_us.py --done)" = "yes" ]; then echo "已達最近預期美股交易日且已齊：$new"; break; fi
             if [ $i -lt "$ROUNDS" ]; then echo "US 資料未齊（date=$new fresh=$fresh），10 分鐘後重試 $i/$ROUNDS"; sleep 600; fi
           done
       # ⚠ 已知交互作用：本檔 concurrency group 為 us、cancel-in-progress: false，

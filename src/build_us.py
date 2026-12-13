@@ -16,6 +16,7 @@
 #
 # 用法：FINMIND_TOKEN=... python src/build_us.py
 #       python src/build_us.py --complete [路徑]   # 只讀現有 data/us.json，印 yes/no（us.yml 齊全判斷用，免 token）
+#       python src/build_us.py --done [路徑]       # 已達最近預期美股交易日且已齊 → yes（us.yml 提早結束用，免 token）
 
 from __future__ import annotations
 import json
@@ -96,6 +97,43 @@ def complete_cli(path=None) -> str:
     try:
         doc = json.loads(Path(path or OUT).read_text(encoding="utf-8"))
         return "yes" if rows_complete(doc) else "no"
+    except Exception:
+        return "no"
+
+
+def last_expected_us_trading_date(today: date) -> str:
+    """最近預期美股交易日（台北視角，純函式）——與 Worker `lastExpectedUsTradingDate` 同一規則：
+    台北週二~週六＝台北昨日；週日＝上週五（-2）；週一＝上週五（-3）。
+    美國國定假日不處理（同 Worker）：假日當天資料日到不了預期日，us.yml 照舊輪詢到輪數耗盡，行為不變。"""
+    dow = today.isoweekday() % 7          # 週日 0 … 週六 6（對齊 JS getUTCDay）
+    if 2 <= dow <= 6:
+        return (today - timedelta(days=1)).isoformat()
+    return (today - timedelta(days=2 if dow == 0 else 3)).isoformat()
+
+
+def taipei_today() -> date:
+    from datetime import datetime, timezone
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
+def already_done(doc: dict, expected: str) -> bool:
+    """us.yml 提早結束判斷（純函式）：頂層 date 已達 expected **且** rows_complete。
+    兩者缺一都回 False＝繼續輪詢；任何形狀異常也回 False（排程檔 bash -e，不得拋例外）。
+    2026-12-13：原迴圈只在「date 有推進且齊」才結束，一開始就已是最新（延遲到午後才跑的
+    06:10 備援班、Worker 補跑班第二輪）會空跑滿 12 輪約 113 分鐘、每輪約 28 次 FinMind 呼叫。"""
+    try:
+        d = doc.get("date")
+        return isinstance(d, str) and d[:10] >= expected and rows_complete(doc)
+    except Exception:
+        return False
+
+
+def done_cli(path=None, today: date | None = None) -> str:
+    """`--done [路徑]`：讀檔回 "yes"/"no"；檔案缺／壞 JSON／任何例外都回 "no"（rc 一律 0）。"""
+    try:
+        doc = json.loads(Path(path or OUT).read_text(encoding="utf-8"))
+        exp = last_expected_us_trading_date(today or taipei_today())
+        return "yes" if already_done(doc, exp) else "no"
     except Exception:
         return "no"
 
@@ -299,5 +337,9 @@ if __name__ == "__main__":
         # 選填路徑（測試用）；us.yml 不帶＝讀 data/us.json。只印 yes/no 一行、rc 0
         _rest = [a for a in sys.argv[1:] if a != "--complete"]
         print(complete_cli(_rest[0] if _rest else None))
+    elif "--done" in sys.argv[1:]:
+        # 同上：選填路徑；只印 yes/no 一行、rc 0（us.yml 提早結束判斷）
+        _rest = [a for a in sys.argv[1:] if a != "--done"]
+        print(done_cli(_rest[0] if _rest else None))
     else:
         main()

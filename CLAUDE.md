@@ -186,7 +186,7 @@
 
 ### us.json 的 `date`
 
-頂層 `date`＝各列資料日（列的 `d`）的**眾數、平手取較舊者**（`src/build_us.py` `def pick_us_date`）——與 `pick_primary`（平手取大）**刻意相反**，寧可晚推進。`brief()` 只引用 `d == date` 的列。`us.yml` 齊全判斷＝`python src/build_us.py --complete`（`rows_complete()`）。
+頂層 `date`＝各列資料日（列的 `d`）的**眾數、平手取較舊者**（`src/build_us.py` `def pick_us_date`）——與 `pick_primary`（平手取大）**刻意相反**，寧可晚推進。`brief()` 只引用 `d == date` 的列。`us.yml` 齊全判斷＝`python src/build_us.py --complete`（`rows_complete()`）。提早結束＝`--done`（`already_done()`：date ≥ `last_expected_us_trading_date`〔與 Worker 同規則〕且已齊），開跑前與每輪都判。
 消費者（改取法＝跨站變更）：Worker 三道守門＋`fxCardMorning4` 的 brief；taiwan-stock-news「昨日市場」美股表；postmkt 早場彙總閘門與 `gather_news`。已知：平手／未過半時 `date` 停舊日，news-morning-4 當天可能缺席（寧缺勿錯）。測試 `tests/test_us_date.py`。
 
 存檔：「資料是姊妹站上游（跨站變更）」。
