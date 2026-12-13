@@ -74,6 +74,7 @@ LINE 的計費單位是**收訊人數**，不是 message object 數、也不是 
 
 > ✅ **本帳號實測額度已確認（2026-07-29）**：`GET /v2/bot/message/quota` 回
 > `{"type":"limited","value":200}`——每月 200 則。
+> 📈 **用量監控（2026-12-13）**：Worker 日終健檢（台北 23:50）另跑 `runLineQuotaCheck`，查 quota／quota/consumption（唯讀、不耗額度），本月用到 ≥90% 告警一次、用完再告警一次（KV `lineq:<YYYYMM>:<level>`）。用完那則若只靠 LINE 送會跟著失敗，要收得到須設 `ALERT_WEBHOOK`。
 
 **現況成本（2026-08-16 起，推算）**：收訊人 1 位（`LINE_USER_ID`）；晚間 1 push
 （1 carousel ≤12 bubble ＋ 長文 image message 同一 request、零計費增量）＋晨間 1 push

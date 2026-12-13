@@ -2260,6 +2260,60 @@ export async function runHealthCheck(env, tp, slot, fetchFn = fetch, opts = {}) 
   return out;
 }
 
+// ---- LINE 月額度監控（2026-12-13）----
+// LINE Messaging API 免費方案每月 200 則（docs/line-cards-spec.md 實測 2026-07-29），超過後 push 一律失敗，
+// 原本沒人知道。日終健檢（台北 23:50，eve）順帶查「本月上限＋已用」兩支唯讀 API（不耗額度），
+// 用到 90% 告警一次、用完再告警一次；每個等級每月只發一次（KV lineq:<YYYYMM>:<level>）。
+// 查詢失敗只 log，不告警、不影響健檢本體。type=none（無上限方案）視為永遠 ok。
+export const LINE_QUOTA_WARN = 0.9;
+export const LINE_QUOTA_TTL = 40 * 86400;
+export const lineQuotaKey = (dateISO, level) => `lineq:${dateISO.slice(0, 7).replace("-", "")}:${level}`;
+export function lineQuotaVerdict(quota, consumption, warn = LINE_QUOTA_WARN) {
+  const used = Number(consumption && consumption.totalUsage);
+  if (consumption == null || consumption.totalUsage == null || !Number.isFinite(used))
+    return { ok: true, unknown: true };
+  if (!quota || quota.type !== "limited") return { ok: true, used, limit: null };
+  const limit = Number(quota.value);
+  if (!Number.isFinite(limit) || limit <= 0) return { ok: true, used, limit: null };
+  const level = used >= limit ? "full" : used >= Math.ceil(limit * warn) ? "warn" : null;
+  return { ok: !level, used, limit, level };
+}
+export async function runLineQuotaCheck(env, tp, fetchFn = fetch, opts = {}) {
+  const name = "line-quota";
+  if (!env.LINE_TOKEN) return { name, skipped: "no-token" };
+  const init = { headers: { Authorization: `Bearer ${env.LINE_TOKEN}` } };
+  let quota, consumption;
+  try {
+    const [q, c] = await Promise.all([
+      fetchFn("https://api.line.me/v2/bot/message/quota", init),
+      fetchFn("https://api.line.me/v2/bot/message/quota/consumption", init),
+    ]);
+    if (!q.ok || !c.ok) throw new Error(`HTTP ${q.status}/${c.status}`);
+    quota = await q.json();
+    consumption = await c.json();
+  } catch (e) {
+    console.log("line-quota:", e && e.message);
+    return { name, error: String((e && e.message) || e) };
+  }
+  const v = lineQuotaVerdict(quota, consumption);
+  const out = { name, ...v };
+  if (opts.dry || v.ok) return out;
+  try {
+    const key = lineQuotaKey(tp.date, v.level);
+    if (env.FLOW_KV && await env.FLOW_KV.get(key)) return { ...out, skipped: "already-alerted-this-month" };
+    const text = v.level === "full"
+      ? `📵 LINE 本月推播額度已用完（${v.used}/${v.limit} 則），之後的推播到月底都會失敗，下月重置`
+      : `⚠️ LINE 本月推播額度已用 ${v.used}/${v.limit} 則（≥${Math.round(LINE_QUOTA_WARN * 100)}%）`;
+    const res = await sendAlert(env, `【排程】${text}`, fetchFn);
+    if (env.FLOW_KV) await env.FLOW_KV.put(key, "1", { expirationTtl: LINE_QUOTA_TTL });
+    await recordJob(env, tp, name, v.level, `${v.used}/${v.limit}`);
+    return { ...out, alert: res };
+  } catch (e) {   // 告警自己失敗絕不能拖垮排程主體
+    console.log("line-quota alert:", e && e.message);
+    return { ...out, error: String((e && e.message) || e) };
+  }
+}
+
 // ---- 第九期：離線提醒（盤中事件偵測 → webhook 外送；頁面關著也能收到）----
 // 誠實前提：只推「有依據」的保守事件集，訊號擴充等 8 月 7b 回測結果。
 //   ①加權指數 5 分變動 ≥ 門檻（預設 40 點）——大盤大幅波動，門檻 KV 可調（alerts:cfg）
@@ -5002,6 +5056,9 @@ export default {
         ctx.waitUntil(pushReport(env, tp, "evening").catch((e) => console.log("report-evening:", e && e.name)));
       } else if (droute.kind === "health") {
         // 健檢班：不 dispatch、只盤點產物，缺件告警（失敗只 log，絕不影響其他班）
+        // LINE 月額度（2026-12-13）：只在日終 eve 查、不看台股休市，獨立於產物盤點
+        if (droute.slot === "eve")
+          ctx.waitUntil(runLineQuotaCheck(env, tp).catch((e) => console.log("line-quota:", e && e.message)));
         // 國定假日帶 marketClosed：只留 HEALTH_NON_TW（美股／低頻班／news／morning，見 runHealthCheck 上方註解）；平日呼叫式不變
         if (await isHoliday()) {
           ctx.waitUntil(runHealthCheck(env, tp, droute.slot, undefined, { marketClosed: true })
