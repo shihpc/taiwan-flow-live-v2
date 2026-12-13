@@ -7,6 +7,7 @@
 - **baseline 法人欄位首班暫定值**（2026-11-18 調查）：台北 20:06 首班的法人欄位常為暫定值（87 對早晚版有 58 對不同），晚班會自行更正。選項：維持現狀／畫面標示暫定／延後首班。
 
 ## 上線後尚未回查
+- **摘要分析 tab 移除回查**（2026-12-13 登錄）：合併部署後開線上頁（手機寬度）確認 nav 只剩 6 個 tab、即時一覽定調句旁無「AI 深入解讀」鈕、console 無錯誤與 CSP `Refused to` 訊息、footer 版本列仍正常（`api.github.com` 保留）。
 - **postmkt AI 彙總停用回查**（2026-12-11 登錄）：部署後第一個交易日，`/sumcheck?slot=pm`（dry）應回 `skipped:"disabled"`，23:50 eve／09:30 morn 健檢告警不再出現 summary-pm／summary-am。
 - **三報 LINE 文字摘要首日**（2026-12-10 登錄；`docs/report-push.md` §5）：部署後第一個交易日 17:40、22:15 各確認使用者 LINE 收到午報、晚報摘要且內容與網頁一致。
 - **點位穿越提醒調整回查**（2026-12-10 登錄；`docs/level-alerts.md` §5）：部署後第一個交易日 13:35 後看 `/alerts/log`——事件只來自 3 種方法以上的帶；同分鐘多個邊時 LINE 只收到一行（log 仍逐邊）。
@@ -17,6 +18,7 @@ chain_daily 近日重抓——baseline run 46073586330 的 log 有「近日重�
 `reconcile.yml`——7 次排程全綠，run 45944994887 的 log 逐日列出「相符」。）
 
 ## 待處理
+- `README.md`「目前功能（7 個頁籤）」早已過時（仍列晨報、主動ETF，未列即時一覽；2026-12-13 移除摘要分析時發現，未改）。
 - summary 停用後的殘留（2026-12-11）：`runSummaryDispatch`／`summaryReady`／`/sumcheck` 端點仍保留未刪；`fxCardSummaryLongform` 經 `FX_LONGFORM_CARD` 路徑每晚仍會執行、抓一次 404 的 summary 檔後安全 skip（記 `longform:"no-card"`、不告警）；am 窗 `holidaySkip` 仍為已停用步驟讀一次行事曆；多處註解（index.js 約 :2125／:2222／:5011、wrangler.toml、cards.yml、`docs/holiday-calendar.md`）仍描述 summary 運作，`SUMMARY_DISABLED` 改回 false 即復活；確定不再恢復時可整段移除（連同 `test/summary.mjs` 1)–8) 段的 `summaryForce`）。`test/holidays2.mjs` B 段與 94c5773 的對跑在完整歷史下本來就有 30 項不符（CI 淺 clone 略過），停用後增為 90 項；`test/adminkey.mjs` 對跑段同樣由 1 項增為 11 項（`/sumcheck` 回 disabled、`/health` 少抓 summary 檔）。差額皆為 summary 相關。
 - 三報 LINE 摘要驗收非阻擋項（2026-12-10）：兩報策略節下方「部分為現貨價位，下單自行換算」的提醒沒帶進 LINE（要不要加一句固定短語待使用者裁定）；LINE 成功但 KV 寫入失敗時下一輪會重推一次；本檔 `CLAUDE.md` 已在 3 萬位元組上限邊緣，需另案瘦身。
 - 三報 LINE 摘要（2026-12-10）：當日未出刊或頁面無法解析時不告警，可評估納入 `health` 健檢班；taiwan-stock-news 端尚無針對 Worker 所依賴結構的專屬守門測試（目前靠既有兩支測試涵蓋多數）。

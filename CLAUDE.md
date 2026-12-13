@@ -61,7 +61,7 @@
 <!-- CANON:END v1 -->
 
 台股盤中即時資金流向監控站，同時是「股市雷達」四站家族的**資料中樞**。線上 https://shihpc.github.io/taiwan-flow-live-v2/ 。
-前端單檔 `index.html`，7 個 tab：即時一覽／產業別／產業鏈／成交佔比／資金湧入／資金退出＋摘要分析。
+前端單檔 `index.html`，6 個 tab：即時一覽／產業別／產業鏈／成交佔比／資金湧入／資金退出（摘要分析 tab 2026-12-13 移除，依使用者 2026-12-10 停用耗 Anthropic API 額度功能的裁定）。
 **`PROJECT_SUMMARY.md` 是本專案主記憶，接手先讀它**（「快速接手」段有未解問題）。
 
 **本檔只寫現況。** 2026-11-28 瘦身前的全文在 `docs/handoff-archive.md`；各節末「存檔」指該檔同名節。
@@ -73,7 +73,7 @@
 - `.github/workflows/` 17 支。帶 cron 12 支：9 支排程 builder（aetf／baseline／cards／daysummary／intraday／lastweek／meta／morning／us，多為 Worker 主觸發的兜底）＋`backtest-regen.yml`（每月 1 日）＋`holidays.yml`（每週日台北 10:17 → `data/twse_holidays.json`）＋`reconcile.yml`（台北週二~六 07:37 延後對帳）；後兩支只有 GH cron。aetf／baseline／daysummary／intraday 的排程觸發先過 `guard` job（`.github/actions/backup-guard`＋`src/backup_guard.py`，2026-12-13）：產物已是該 cron 負責的台北日就跳過 build（aetf 22:15 二段另要 `generated_at` ≥ 21:45）；dispatch 一律照跑；守門失敗照跑。無 cron 5 支：`backtest.yml`、`canon.yml`、`pages.yml`、`worker-deploy.yml`、`measure-live-swr.yml`（只有 `workflow_dispatch`）。
 - **notify-failure**（`.github/actions/notify-failure/action.yml`，與 `claude-harness/templates/notify-failure/action.yml` 逐字相同）：16 支都裝（job 末步＋`if: failure() || cancelled()`＋`pipeline: v2-<name>`，頂層 `permissions` 含 `issues: write`）。唯一例外 `measure-live-swr.yml`（刻意不掛）。
 - **`backtest.yml` 隱含依賴**：解析 `docs/line-cards-spec.md` §3.1 表格，要求恰 6 列 5 欄、末欄為 `backtest/report_sorting.md` 的一級節代號（M1/M3/M4/S1/S2/S3）；改表會長紅。
-- **跨站同步碼**：三站逐字同步 `callClaude`／`mdToHtml`／`linkifyStocks`／`ghSaveAnalysis`／`sumCtx*`＋`insightCostText`／`INSIGHT_PRICES`／`USD_TWD`；四站同步但非逐字 `loadSiteVer()`＋footer `#siteVer`（本站 sessionStorage key `tf2_site_ver`）。清單正本 `postmkt/CLAUDE.md`「不可破壞的約定」第 2 條。
+- **跨站同步碼**：本站已無三站逐字同步碼（`callClaude` 等隨摘要分析 tab 移除）；四站同步但非逐字 `loadSiteVer()`＋footer `#siteVer`（本站 sessionStorage key `tf2_site_ver`）。清單正本 `postmkt/CLAUDE.md`「不可破壞的約定」第 2 條。
 
 存檔：「佈局」。
 
@@ -225,11 +225,11 @@
 
 `index.html` 的 `<meta http-equiv="Content-Security-Policy">`。
 
-- **新增資料源時 `connect-src` 要同步加**（否則 fetch 被靜默擋下）：現為 `'self'`＋`taiwan-flow-v2.shihpc.workers.dev`、`api.anthropic.com`、`raw.githubusercontent.com`、`api.github.com`。`script-src 'self' 'unsafe-inline'`（單一內嵌 script，不為 CSP 重構）。
+- **新增資料源時 `connect-src` 要同步加**（否則 fetch 被靜默擋下）：現為 `'self'`＋`taiwan-flow-v2.shihpc.workers.dev`、`api.github.com`（版本列）。`script-src 'self' 'unsafe-inline'`（單一內嵌 script，不為 CSP 重構）。
 - 快取 `const FETCH_CACHE`：`/live` 為 `no-store` 且**不帶 `?t=` buster**（cf cache 以 URL 為 key）；`data/*.json` 為 `no-cache`。
-- **信任邊界是 FinMind，不是自家管線**。**外來字串進 `innerHTML` 一律過 `escI()`**（href 走 `encodeURIComponent`）；不因上游日後消毒而可拿掉。豁免：數值欄、`data-*`、LLM 輸出（三站同步 `mdToHtml`＋`linkifyStocks`，不動）。上游消毒（`&` 要保留）屬跨站變更，未做。
+- **信任邊界是 FinMind，不是自家管線**。**外來字串進 `innerHTML` 一律過 `escI()`**（href 走 `encodeURIComponent`）；不因上游日後消毒而可拿掉。豁免：數值欄、`data-*`。上游消毒（`&` 要保留）屬跨站變更，未做。
 - 測試陷阱：注入樣本不可含小括號（`cleanSub()` 會截斷）；304 要在無 `page.route` 的 context 測。
-- 金鑰不存 localStorage：經 `<form data-cred>` 由瀏覽器密碼管理器載入記憶體 `CRED`；四站同一套，正本 `postmkt/CLAUDE.md` 約定 6。
+- 本站已無金鑰輸入；只剩 `credLegacyPurge()` 開頁即刪同 origin 四把舊明文 key。
 
 存檔：同名節。
 
