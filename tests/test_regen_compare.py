@@ -8,7 +8,12 @@ sys.path.insert(0, str(ROOT / "backtest"))
 import regen_compare as rc  # noqa: E402
 
 BASE = """# M1. 排序
-期間 2025-06-15 ~ 2026-07-01
+期間 2025-06-15 ~ 2026-07-01（255 交易日）
+個股 stock-day 樣本：104,860
+## 次產業湧入 C≥1.5 R≥1%
+  2025-12                      N=    31  T+3漲 61.3%
+**結論**：最佳候選 分離度僅 0.01%（非單調），未達先訂門檻 0.30%，卡5 不排序
+- M4 的採用門檻 0.30% 介於卡4 0.45% 與卡5 0.17% 之間
     Q4       N= 1572  勝大盤 43.3%  超額avg -0.21% med -0.64%  [-0.0954~0.0353]
     Q5(末)    N= 1575  勝大盤 41.8%  超額avg -0.50% med -0.75%  [0.0354~1.0527]
   → 非單調  Q1−Q末超額差=-0.30%
@@ -82,8 +87,7 @@ def test_integer_percent_label_change_fails():
 
 
 def test_small_avg_change_passes():
-
-    assert run(BASE, BASE.replace("超額T+3 avg +0.21%", "超額T+3 avg +0.15%"))[0]
+    assert run(BASE, BASE.replace("超額T+3 avg +0.21%", "超額T+3 avg +0.18%"))[0]
 
 
 def test_decimal_bound_large_change_fails():
@@ -110,3 +114,42 @@ def test_workflow_uses_comparator_and_never_commits():
     assert "git show HEAD:backtest/report_sorting.md" in wf
     assert "git commit" not in wf and "git push" not in wf
     assert "contents: read" in wf
+
+
+def test_year_month_label_change_fails():
+    assert not run(BASE, BASE.replace("  2025-12  ", "  2026-12  "))[0]
+
+
+def test_thousands_separator_small_revision_passes():
+    assert run(BASE, BASE.replace("104,860", "104,861"))[0]
+
+
+def test_thousands_separator_big_change_fails():
+    assert not run(BASE, BASE.replace("104,860", "106,860"))[0]
+
+
+def test_threshold_after_operator_is_exact():
+    assert not run(BASE, BASE.replace("C≥1.5", "C≥1.51"))[0]
+
+
+def test_threshold_after_menkan_is_exact():
+    assert not run(BASE, BASE.replace("先訂門檻 0.30%", "先訂門檻 0.39%"))[0]
+
+
+def test_computed_value_in_conclusion_line_tolerated():
+    assert run(BASE, BASE.replace("分離度僅 0.01%", "分離度僅 0.03%"))[0]
+
+
+def test_note_line_numbers_exact():
+    assert not run(BASE, BASE.replace("卡4 0.45%", "卡4 0.46%"))[0]
+
+
+def test_two_decimal_percent_tighter():
+    assert run(BASE, BASE.replace("差=-0.30%", "差=-0.25%"))[0]
+    assert not run(BASE, BASE.replace("差=-0.30%", "差=-0.20%"))[0]
+
+
+def test_real_report_per_line_logic_with_whitespace_change():
+    real = (ROOT / "backtest" / "report_sorting.md").read_text(encoding="utf-8")
+    ok, soft, hard = rc.compare(real, real.replace("  ", "   "))
+    assert ok and not hard

@@ -13,22 +13,27 @@
   1. 骨架：把數字換成 # 並壓縮空白後，兩版必須完全相同。結論字樣（→ 單調／非單調、⚠ …）、
      節標題、行數有任何不同都算失敗。日期（YYYY-MM-DD）屬骨架、要逐字相同。
   2. 數字逐一配對：
-     - 帶小數的百分比：差 ≤ PCT_TOL 個百分點；整數百分比（>5% 這類條件標籤）必須相同
+     - 帶小數的百分比：一位小數（勝率等）差 ≤ 0.1 個百分點；兩位小數以上（超額報酬等）差 ≤ 0.05；
+       整數百分比（>5% 這類條件標籤）必須相同
      - 整數且 |值| ≥ 100（樣本數 N 等）：相對差 ≤ INT_REL_TOL
      - 其他整數（Q4、T+3、>5 之類的標籤）：必須相同
      - 其他小數（分位界等）：差 ≤ max(DEC_ABS_TOL, DEC_REL_TOL × |值|)
      - 正負號翻轉只在差距本身也落在上述容許內時才放行
+     - 先訂的門檻要逐字相同：緊跟在 ≥ ≤ > < 後的數字、「門檻」後面的數字、以「- 」開頭的
+       附註行（都是寫死的判準，不是重算結果；2026-12-13 覆驗補）
+  3. 日期（YYYY-MM-DD、YYYY-MM）與千分位數字（104,860）各算一個單位。
 """
 import re
 import sys
 
-PCT_TOL = 0.1        # 百分點
+PCT_TOL_1DP = 0.1    # 一位小數的百分比，百分點
+PCT_TOL_2DP = 0.05   # 兩位小數以上的百分比，百分點
 INT_REL_TOL = 0.001  # 0.1%
 DEC_ABS_TOL = 0.001
 DEC_REL_TOL = 0.01
 
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-NUM_RE = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(%?)")
+DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{2}(?:-\d{2})?(?!\d)")
+NUM_RE = re.compile(r"([≥≤<>]\s*|門檻\D{0,3}?)?(?<![\w.,])([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%?)")
 
 
 def _tokens(line):
@@ -37,9 +42,12 @@ def _tokens(line):
     masked = DATE_RE.sub("\0", line)
     nums = []
 
+    note = line.lstrip().startswith("- ")
+
     def sub(m):
-        nums.append((m.group(0).rstrip("%"), bool(m.group(1))))
-        return "#%" if m.group(1) else "#"
+        lead, num, pct = m.group(1) or "", m.group(2), bool(m.group(3))
+        nums.append((num, pct, note or bool(lead)))
+        return lead + ("#%" if pct else "#")
 
     skel = NUM_RE.sub(sub, masked)
     for d in dates:
@@ -47,14 +55,22 @@ def _tokens(line):
     return " ".join(skel.split()), nums
 
 
-def _num_ok(a, b, is_pct):
+def _decimals(t):
+    return len(t.split(".")[1]) if "." in t else 0
+
+
+def _num_ok(a, b, is_pct, exact=False):
     if a == b:
         return True
-    x, y = float(a), float(b)
+    if exact:
+        return False
+    x, y = float(a.replace(",", "")), float(b.replace(",", ""))
+    a, b = a.replace(",", ""), b.replace(",", "")
     if is_pct:
         if "." not in a and "." not in b:   # 整數百分比是條件標籤（買強度>5%），不放寬
             return False
-        return abs(x - y) <= PCT_TOL + 1e-9
+        tol = PCT_TOL_1DP if max(_decimals(a), _decimals(b)) <= 1 else PCT_TOL_2DP
+        return abs(x - y) <= tol + 1e-9
     if "." not in a and "." not in b:
         if abs(x) >= 100 and abs(y) >= 100:
             return abs(x - y) <= INT_REL_TOL * max(abs(x), abs(y)) + 1e-9
@@ -76,7 +92,7 @@ def compare(old_text, new_text):
         if sa != sb or len(na) != len(nb):
             hard.append(f"第 {i} 行文字不同：\n  - {a}\n  + {b}")
             continue
-        bad = [f"{x[0]}→{y[0]}" for x, y in zip(na, nb) if not _num_ok(x[0], y[0], x[1])]
+        bad = [f"{x[0]}→{y[0]}" for x, y in zip(na, nb) if not _num_ok(x[0], y[0], x[1], x[2] or y[2])]
         if bad:
             hard.append(f"第 {i} 行數字超出容許（{', '.join(bad)}）：\n  - {a}\n  + {b}")
         else:
