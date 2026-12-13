@@ -22,6 +22,12 @@ commit `ab8c766`；圖卡時序修正走通主路徑（`/jobs?date=20260810` 的
 
 ## 快速接手
 
+- **摘要分析 tab 移除（2026-12-13）**：使用者 2026-12-10 裁定停用所有耗 Anthropic API 額度的功能（Worker 端 summary 自動派工已於 12-11 停用，`SUMMARY_DISABLED`）。
+  前端拿掉 `insight` tab 全部（nav、CSS、模型選單與 `insight_model` 讀寫、`callClaude`／`insightGatherContext`／費用估算／`mdToHtml`／`linkifyStocks`、
+  密碼管理器金鑰表單 `CRED`、存雲端 `ghSaveAnalysis` 與「雲端歷史」）與即時一覽定調句旁「AI 深入解讀」鈕；CSP `connect-src` 移除 `api.anthropic.com`、
+  `raw.githubusercontent.com`（皆只供此 tab）。保留共用的 `escI()` 與開頁刪舊明文金鑰的 `credLegacyPurge()`。站內無 hash 路由，舊連結一律落在預設 tab「即時一覽」。
+  postmkt、taiwan-stock-news 各自移除其副本；postmkt `data/analyses/insight-live-*.json` 舊檔未動。下方「摘要分析 tab」「個股外連＋雲端儲存」段為歷史紀錄。
+
 - **chain_daily 近日重抓＋延後對帳（2026-11-18，規格 `docs/chain-daily-recheck.md`）**：①`src/build_chain_daily.py` 每班重抓重算序列最近
   3 個交易日（`RECHECK_DAYS`；失敗／回空／資料明顯較差一律保留既有值並印 warning、不讓整班失敗），另加 `--recheck-dates`（手動修單日）、
   `--recheck-days`、`--recheck-force`；`baseline.yml` 的 chain daily 步驟由「比 dates 最新一天」改為比內容
@@ -1668,7 +1674,7 @@ commit `ab8c766`；圖卡時序修正走通主路徑（`/jobs?date=20260810` 的
   同日先後跑時 intraday 用 checkout 當下的 classify 快照（檔內自洽，屬預期）。
 - 「即時一覽」tab（2026-07-18 夜間三期完工，現為**預設 tab**、第 7 個 tab）：綜合呈現
   「此刻誰在推動大盤」——儀表列（加權/櫃買、廣度條、成交值＋資金速率＋大盤 sparkline、
-  盤前/收盤定格徽章）、規則式定調句（旁有「AI 深入解讀」鈕→切 insight tab，不自動呼叫）、
+  盤前/收盤定格徽章）、規則式定調句（原旁有「AI 深入解讀」鈕→切 insight tab，2026-12-13 隨該 tab 移除）、
   貢獻點發散長條（次產業/產業鏈/個股三視角）、資金地圖 treemap（產業鏈→次產業→個股三層
   下鑽，面積=佔比，明確百分比配置＋<2% 尾項併「其他N項」，實測誤差 ≤2.1%）、次產業強弱
   總表（貢獻/佔比/近30分佔比/廣度/30分動能/領頭股）。**全即時原則**：此 tab 禁用前日衍生
@@ -1694,10 +1700,10 @@ commit `ab8c766`；圖卡時序修正走通主路徑（`/jobs?date=20260810` 的
   frame 不塌縮（看 `/` health 的 frames_today）、回放滑桿真實 frame 重建；
   ②小項：13:36+ 收盤守門在 FinMind 呼叫之後，盤後 cron 尾段每日多 ~24 次快照 API（非阻斷）；
   ③test/parity.mjs 在 HEAD 即有 3 項 lw fixture 漂移失敗（先於本輪五期，另案處理）。
-- 現況：v2 已收斂為「純即時看盤站＋跨站資料中樞」。前端為 6 個即時 tab＋1 個摘要分析 tab；
+- 現況：v2 已收斂為「純即時看盤站＋跨站資料中樞」。前端為 6 個即時 tab（摘要分析 tab 已於 2026-12-13 移除，見快速接手）；
   晨報、主動ETF 的**前端**已拆到「新聞晨報」「盤後分析」兩個姊妹站，
   但兩者的**資料管線仍在本 repo**，下游站跨 repo 讀 `data/`。
-- 摘要分析 tab（2026-07-12 新增，第 6 個 tab）：前端直呼 Claude，框架與 postmkt 逐字同源
+- 摘要分析 tab（2026-07-12 新增，第 6 個 tab；**2026-12-13 已移除**，本段為歷史紀錄）：前端直呼 Claude，框架與 postmkt 逐字同源
   （callClaude adaptive thinking/effort medium/max_tokens 16000、mdToHtml、token 用量與
   台灣時間顯示、Opus 4.8/Sonnet 5 模型切換）。insightGatherContext 彙整：大盤即時
   （指數點/%/漲跌家數）、產業別資金前8強＋跌勢前5、資金湧入 flow.subs 前12、
@@ -1708,7 +1714,7 @@ commit `ab8c766`；圖卡時序修正走通主路徑（`/jobs?date=20260810` 的
   localStorage key `anthropic_key`/`insight_model` 與 postmkt、taiwan-stock-news
   同 origin 共用（設一次三站通用）。
   > **更正（2026-10-01）**：金鑰（`anthropic_key`／`gh_token`）起改存瀏覽器密碼管理器、不再存 localStorage，見 CLAUDE.md CSP 表 localStorage 列與 `postmkt/CLAUDE.md` 約定 6；上下文為歷史紀錄、原文保留。
-- 個股外連＋雲端儲存（2026-07-12）：insight 渲染中個股代號自動變連結，外開 Yahoo 技術分析頁
+- 個股外連＋雲端儲存（2026-07-12；**2026-12-13 隨摘要分析 tab 移除**）：insight 渲染中個股代號自動變連結，外開 Yahoo 技術分析頁
   （`linkifyStocks(html, knownSet)`，三站逐字一致、改動需三站同步）。分析結果自動存
   **postmkt repo** `data/analyses/insight-live-YYYYMMDD.json`（當日陣列、單日上限10筆、
   保留近3日），寫入用 localStorage `gh_token`（GitHub Fine-grained PAT，三站同 origin 共用、
@@ -1762,7 +1768,7 @@ commit `ab8c766`；圖卡時序修正走通主路徑（`/jobs?date=20260810` 的
   └─ /live 端點：即時聚合 + 資金湧入/退出指標，stale-while-revalidate 快取15s
   └─ /uswatch、/usersync：美股自選清單同步（新聞晨報站沿用）
 
-【前端】純 HTML/JS 單檔（index.html），5 個純即時 tab＋1 個摘要分析 AI tab（前端直呼 Claude）
+【前端】純 HTML/JS 單檔（index.html），6 個純即時 tab（摘要分析 AI tab 已於 2026-12-13 移除）
 ```
 
 **核心設計原則**：重且不常變的資料（分類表、歷史統計）留在 GitHub Python 夜間跑；

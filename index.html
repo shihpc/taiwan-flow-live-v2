@@ -8,9 +8,9 @@
      改由各 fetch 的 cache 選項決定（見 FETCH_CACHE 常數）。
      CSP（比照 postmkt index.html:10）：注入面盤點見 CLAUDE.md「CSP 與注入面（2026-09-06）」節。
      script/style 需 'unsafe-inline'（單一內嵌 <script>＋大量 style 屬性，無外部腳本）；
-     connect-src 白名單＝Worker／Anthropic／raw（雲端歷史）／api.github.com（存分析＋版本列）。
+     connect-src 白名單＝Worker／api.github.com（版本列）。2026-12-13 隨摘要分析 tab 移除拿掉 Anthropic 與 raw（雲端歷史）。
      新增資料源時要同步加進 connect-src，否則 fetch 會被靜默擋下（console 有 Refused to）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://taiwan-flow-v2.shihpc.workers.dev https://api.anthropic.com https://raw.githubusercontent.com https://api.github.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://taiwan-flow-v2.shihpc.workers.dev https://api.github.com">
 <title>即時資金流向</title>
 <style>
 :root{--bg:#0a0e14;--panel:#0f1620;--panel2:#141d29;--line:#1e2a38;--fg:#e6edf3;--dim:#8b98a8;
@@ -26,19 +26,6 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .btn:active{background:#1c2836}
 .btn.on{background:#1c3146;border-color:var(--accent)}
 .tsline{font-size:11px;color:var(--dim);margin-top:3px}
-/* 前端憑證表單（2026-10-01，密碼管理器）：username 欄唯讀小字、密碼欄不可 readonly */
-.credrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
-.credrow input[type=password]{flex:1 1 180px;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--fg);
-  border-radius:8px;padding:6px 8px;font-size:13px;outline:none}
-.credu{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim)}
-.credu input{width:15.5em;max-width:100%;background:transparent;border:1px dashed var(--line);color:var(--dim);
-  border-radius:6px;padding:3px 6px;font-size:11px;outline:none}
-.credbtn{background:var(--panel2);border:1px solid var(--accent);color:var(--fg);border-radius:8px;
-  padding:5px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
-.credbtn:disabled{opacity:.6;cursor:wait}
-.credtab{display:block;margin-top:6px;font-size:12px;color:var(--dim)}
-.crederr{margin-top:6px;font-size:12px;color:#f87171}
-.credhint{margin-top:4px;font-size:11px;color:var(--dim);line-height:1.5}
 /* 頂列：資料日｜本站更新｜狀態（四子站統一標示；判準見 liveStatus() 註解） */
 .tsline b{color:var(--fg);font-weight:600}.tsline .tb-sep{color:var(--line);margin:0 3px}
 .tsline .tb-ok{color:#2fbf71}.tsline .tb-lag{color:#e0b341}.tsline .tb-mut{color:var(--dim)}
@@ -78,22 +65,6 @@ td.ld{background:var(--down)!important;color:#fff}
 .crumb{font-size:12px;color:var(--dim);margin:10px 0 4px}
 .loading{color:var(--dim);padding:20px;text-align:center}
 footer{color:var(--muted);font-size:11px;text-align:center;padding:14px}
-/* 摘要分析（框架自 postmkt 搬入；:root 變數對照 v2：--card→--panel、--txt→--fg、--chip→--panel2、--muted→--dim） */
-.insight-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0;line-height:1.75;font-size:.92rem}
-.slink{color:var(--accent);text-decoration:none;border-bottom:1px dotted var(--accent)}
-.insight-md h2{font-size:1.02rem;color:var(--accent);margin:16px 0 6px;font-weight:700}
-.insight-md h2:first-child{margin-top:0}
-.insight-md h3{font-size:.94rem;color:var(--fg);margin:12px 0 4px;font-weight:650}
-.insight-md ul{margin:4px 0 8px;padding-left:20px}
-.insight-md li{margin:3px 0}
-.insight-md p{margin:6px 0}
-.insight-md strong{color:var(--fg)}
-.insight-md code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-family:Consolas,monospace;font-size:.86rem;color:var(--accent)}
-.insight-md table{border-collapse:collapse;width:100%;margin:8px 0;font-size:.84rem}
-.insight-md th,.insight-md td{border:1px solid var(--line);padding:5px 8px;text-align:left;white-space:normal}
-.insight-md th{background:var(--panel2);color:var(--dim)}
-.insight-note{color:var(--dim);font-size:.74rem;margin:8px 4px;line-height:1.6}
-.insight-meta{color:var(--dim);font-size:.76rem;margin:2px 4px 10px}
 /* 即時一覽 tab（第一期：儀表列/定調句/貢獻長條/強弱總表） */
 .ovcards{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .ovcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;flex:1;min-width:150px}
@@ -186,7 +157,6 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:14px}
     <div class="tab" data-tab="rank">成交佔比</div>
     <div class="tab" data-tab="flow">資金湧入</div>
     <div class="tab" data-tab="outflow">資金退出</div>
-    <div class="tab" data-tab="insight">摘要分析</div>
   </div>
 </header>
 <div class="card" id="mkcard" style="margin:8px 10px"></div>
@@ -214,11 +184,7 @@ const liveURL=()=> CFG.worker ? CFG.worker+"/live"
                 : isLocal ? "/api/refresh"
                 : "data/live.json";
 
-// 摘要分析可選模型（與 postmkt/news 三站共用 localStorage key：insight_model；金鑰 2026-10-01 起改存密碼管理器，見「前端憑證」）
-const INSIGHT_MODELS=[["claude-opus-4-8","Opus 4.8（最佳判讀，約NT$3/次）"],["claude-sonnet-5","Sonnet 5（近Opus、約半價更快）"]];
-const state={tab:"ov", idx:"tse", pool:null, live:null, cl:null, sub:{ov:{open:null,view:"sub",expandAll:false,treeChain:null,treeSub:null,treeRest:false,treeUnc:null,treeUncRest:false,mapView:"tree",radarClosed:false,rrgTab:"in",rrgPicks:[]}, exchange:{open:null}, chain:{open:null,opensub:null}, flow:{open:null}, outflow:{open:null}},
-  insight:null, insightLoading:false, insightErr:null,
-  insightModel: localStorage.getItem("insight_model")||"claude-opus-4-8"};
+const state={tab:"ov", idx:"tse", pool:null, live:null, cl:null, sub:{ov:{open:null,view:"sub",expandAll:false,treeChain:null,treeSub:null,treeRest:false,treeUnc:null,treeUncRest:false,mapView:"tree",radarClosed:false,rrgTab:"in",rrgPicks:[]}, exchange:{open:null}, chain:{open:null,opensub:null}, flow:{open:null}, outflow:{open:null}}};
 
 // ---- formatters ----
 const yi=v=>v==null?"—":v.toLocaleString("en-US",{minimumFractionDigits:1,maximumFractionDigits:1})+"億";
@@ -632,515 +598,16 @@ document.addEventListener("click",e=>{const s=e.target.closest(".sl[data-fsub]")
   const st=state.sub[state.tab];if(!st)return;
   const v=decodeURIComponent(s.dataset.fsub);st.open=st.open===v?null:v;render();});
 
-// ---- 摘要分析（前端即時呼叫 Claude API；框架 VERBATIM 自 postmkt 搬入） ----
-// key 由密碼管理器表單載入、只在本分頁記憶體（CRED，見「前端憑證」），只隨查詢送給 Anthropic，不進 repo、不傳第三方。
-const anthKey = () => CRED.anth || "";
-// 台灣時間 "YYYY-MM-DD HH:MM:SS"（sv-SE locale 給 ISO 樣式，指定 Asia/Taipei 時區）
-const twNow = () => new Date().toLocaleString("sv-SE", { timeZone:"Asia/Taipei" });
-// HTML escape（postmkt 有全域 esc，v2 無同名工具 → 內聯同等實作）
+// ---- 共用工具（原置於「摘要分析」段；該 tab 已於 2026-12-13 依使用者 2026-12-10 裁定移除，見 PROJECT_SUMMARY.md 快速接手） ----
+// HTML escape（postmkt 有全域 esc，v2 無同名工具 → 內聯同等實作）。外來字串進 innerHTML 一律過此函式（CLAUDE.md「CSP 與注入面」）。
 const escI = s => String(s==null?"":s).replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-// 本站兩種憑證（username 為家族統一名單，見 postmkt/CLAUDE.md 約定 6；verify＝D5 驗證方式）
-const CRED = { anth:"", gh:"" };
-const CRED_SPEC = {
-  anth:{ user:"anthropic-api-key", label:"Anthropic API key", ph:"貼上 Anthropic API key（sk-ant-…）", verify:"anthropic" },
-  gh:  { user:"github-pat-postmkt-analyses", label:"GitHub PAT（postmkt analyses）", ph:"貼上 GitHub PAT（github_pat_…）", verify:"shihpc/postmkt" },
-};
-// 載入成功後重繪（使用者觸發的重繪一律照畫；只有 20 秒自動刷新會在焦點位於憑證表單時跳過，見 renderInsight）
-const credRerender = () => render();
-// ---------- 前端憑證：改存瀏覽器密碼管理器（2026-10-01；家族四站同一套寫法，刻意不要求逐字） ----------
-// 金鑰不再寫進 localStorage。每種憑證一個 <form>：readonly 的 username 欄（家族統一的固定帳號名，
-// 讓密碼管理器把同 origin 的各把金鑰分開存、不互蓋）＋ autocomplete="current-password" 的密碼欄
-// （**不可 readonly**，Chrome／Firefox 對唯讀欄位不自動填入）＋ submit。按下送出（使用者手勢）時才讀 .value
-// ——Chrome 頁面載入時自動填入的密碼在使用者手勢前 JS 讀不到——先打一次唯讀的 API 驗證（推論不計費），
-// 通過才收進記憶體物件 CRED，並重繪讓表單消失（密碼管理器據此判定「已送出」而提示儲存）。
-// 值只在 CRED（記憶體）；勾「只在本分頁記住」才另存 sessionStorage（關分頁即清）。不進 DOM 屬性、URL、hash。
-// 改 username＝使用者要在密碼管理器重存；四站共用同一份名單（見 postmkt/CLAUDE.md 約定 6）。
-const CRED_LEGACY = {                       // 舊版明文存 localStorage 的 key（同 origin 四站共用，每站都處理全部；載入即刪，見 credInit）
-  anthropic_key:"Anthropic API key", gh_token:"GitHub PAT（存分析結果）",
-  fm_token:"FinMind token", tf_gh_token:"GitHub PAT（taiwan-flows 更新資料）" };
-const credSsKey = k => "cred_tab_" + k;     // sessionStorage key（D2「只在本分頁記住」）
-function credLoadTab(){
-  for (const k of Object.keys(CRED)){ try{ const v = sessionStorage.getItem(credSsKey(k)); if (v) CRED[k] = v; }catch(e){} }
-}
-function credSet(k, v, tabOnly){
-  CRED[k] = v;
-  try{ if (tabOnly) sessionStorage.setItem(credSsKey(k), v); else sessionStorage.removeItem(credSsKey(k)); }catch(e){}
-}
-function credClear(k){ CRED[k] = ""; try{ sessionStorage.removeItem(credSsKey(k)); }catch(e){} }
-// 唯讀驗證（D5；不計費為推論、無官方明文）：只打本站 CSP connect-src 已有的 origin，token 一律放 header、不進 URL。
-// Anthropic：GET /v1/models（列模型，不產生 token 用量）；GitHub：GET /repos/<repo>（讀 repo 中繼資料）。
-// 錯誤訊息只帶 HTTP 狀態碼，不帶 token。
-async function credVerify(kind, tok){
-  const how = CRED_SPEC[kind].verify;
-  if (!how) return;
-  let r;
-  if (how === "anthropic"){
-    r = await fetch("https://api.anthropic.com/v1/models?limit=1", { cache:"no-store", headers:{ "x-api-key":tok,
-      "anthropic-version":"2023-06-01", "anthropic-dangerous-direct-browser-access":"true" } });
-  } else {
-    r = await fetch("https://api.github.com/repos/" + how, { cache:"no-store",
-      headers:{ "Authorization":"Bearer " + tok, "Accept":"application/vnd.github+json" } });
-  }
-  if (!r.ok) throw new Error(r.status === 401 ? "金鑰無效或已過期（HTTP 401）" : r.status === 403 ? "權限不足（HTTP 403）" : "HTTP " + r.status);
-}
-function credFormHtml(kind, intro){
-  const s = CRED_SPEC[kind];
-  return `<form class="credf" data-cred="${kind}" autocomplete="on">` + (intro || "")
-    + `<div class="credrow"><label class="credu">密碼管理器帳號名 <input type="text" name="username" autocomplete="username" value="${s.user}" readonly></label>`
-    + `<input type="password" name="password" autocomplete="current-password" placeholder="${s.ph}" aria-label="${s.label}">`
-    + `<button type="submit" class="credbtn">載入</button></div>`
-    + `<label class="credtab"><input type="checkbox" name="tabonly"> 只在本分頁記住（重新整理仍在、關閉分頁即清除）</label>`
-    + `<div class="crederr" hidden></div>`
-    + `<div class="credhint">第一次：貼上金鑰按「載入」，瀏覽器問要不要儲存密碼時選「儲存」。之後：點密碼欄選「${s.user}」再按「載入」。金鑰只存在密碼管理器與本分頁記憶體，不寫入 localStorage。</div>`
-    + `</form>`;
-}
-document.addEventListener("submit", async e => {
-  const f = e.target && e.target.closest ? e.target.closest("form[data-cred]") : null;
-  if (!f) return;
-  e.preventDefault();
-  const kind = f.dataset.cred;
-  if (!CRED_SPEC[kind]) return;
-  const pw = f.querySelector('input[type="password"]'), btn = f.querySelector('button[type="submit"]');
-  const box = f.querySelector(".crederr"), tabOnly = !!(f.querySelector('input[name="tabonly"]') || {}).checked;
-  const say = t => { if (box){ box.textContent = t; box.hidden = !t; } };
-  const tok = String((pw && pw.value) || "").trim();
-  if (!tok){ say("請先貼上，或點密碼欄由密碼管理器填入。"); return; }
-  if (btn){ btn.disabled = true; btn.textContent = "驗證中…"; }
-  say("");
-  try{ await credVerify(kind, tok); }
-  catch(err){
-    say("驗證失敗，未採用：" + String((err && err.message) || err));
-    if (btn){ btn.disabled = false; btn.textContent = "載入"; }
-    return;
-  }
-  credSet(kind, tok, tabOnly);
-  credRerender();
-});
-// 舊 key（D7）：搬移期 2026-10-15 已過，提示卡與「刪除本機舊副本」按鈕已於 2026-10-18 移除；
-// 現在載入頁面即無條件刪除四把舊 key（不看日期）。新版**不讀**舊值當金鑰；只 removeItem、不 setItem。
-function credLegacyPurge(){ for (const k of Object.keys(CRED_LEGACY)){ try{ localStorage.removeItem(k); }catch(e){} } }
-function credInit(){
-  credLoadTab();
-  credLegacyPurge();
-}
-// ---------- 前端憑證結束 ----------
-credInit();
-// ---------- 雲端儲存共用（GitHub Contents API；三站逐字相同：postmkt /
-// taiwan-flow-live-v2 / taiwan-stock-news，修改請三站同步）----------
-// PAT 由密碼管理器表單載入、只在本分頁記憶體（CRED.gh），只隨請求送給 GitHub API 本身，不進 repo、不傳第三方。
-const ghToken = () => CRED.gh || "";
-// 台北日 YYYYMMDD（檔名用）
-const twDay8 = () => twNow().slice(0, 10).replace(/-/g, "");
-// base64 ⇄ UTF-8：btoa/atob 只吃 Latin-1，中文要先過 TextEncoder/TextDecoder
-const b64EncodeUtf8 = s => { const b = new TextEncoder().encode(s); let r = ""; for (let i = 0; i < b.length; i += 0x8000) r += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(r); };
-const b64DecodeUtf8 = s => { const bin = atob(String(s || "").replace(/\s+/g, "")); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return new TextDecoder().decode(b); };
-// 分析結果存 GitHub（shihpc/postmkt main 的 data/analyses/{fileName}）：
-// GET 現檔（404=新檔）→ 解出當日陣列 → push entry → 超過 10 筆丟最舊 → PUT（帶 sha 防蓋寫）。
-// 409/422（寫入衝突）→ 重新 GET 再試一次。回傳 {ok, err}；呼叫端自行決定怎麼呈現。
-async function ghSaveAnalysis(fileName, entry){
-  const token = ghToken();
-  if (!token) return { ok: false, err: "未設定 GitHub token" };
-  const api = "https://api.github.com/repos/shihpc/postmkt/contents/data/analyses/" + fileName;
-  const headers = { "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json" };
-  const attempt = async () => {
-    let sha = null, arr = [];
-    const g = await fetch(api + "?ref=main", { headers });
-    if (g.status === 200){
-      const j = await g.json();
-      sha = j.sha || null;
-      try { const cur = JSON.parse(b64DecodeUtf8(j.content || "")); if (Array.isArray(cur)) arr = cur; } catch (e) {}
-    } else if (g.status !== 404){
-      throw new Error("讀取現檔失敗 HTTP " + g.status);
-    }
-    arr.push(entry);
-    while (arr.length > 10) arr.shift();
-    const body = { message: "analysis: " + fileName.replace(/-\d{8}\.json$/, "") + " " + String(entry.at || "").slice(0, 16),
-      content: b64EncodeUtf8(JSON.stringify(arr)), branch: "main" };
-    if (sha) body.sha = sha;
-    const p = await fetch(api, { method: "PUT", headers, body: JSON.stringify(body) });
-    if (p.status === 409 || p.status === 422) return { conflict: true };
-    if (!p.ok){ const j = await p.json().catch(() => ({})); throw new Error("PUT HTTP " + p.status + (j.message ? "：" + j.message : "")); }
-    return { conflict: false };
-  };
-  try {
-    let r = await attempt();
-    if (r.conflict) r = await attempt();
-    if (r.conflict) throw new Error("寫入衝突（重試一次仍失敗）");
-    return { ok: true, err: null };
-  } catch (e) {
-    return { ok: false, err: String(e.message || e) };
-  }
-}
-// runInsight／runSummary 成功後自動存雲端：PAT 未設→靜默跳過；async 不阻塞渲染，
-// 存完把結果寫回 rec.cloud（"ok"／"err:原因"）再由呼叫端 rerender 補 meta 行。
-function saveAnalysisCloud(rec, kind, entry, rerender){
-  if (!ghToken()){ rec.cloud = "nokey"; return; }
-  rec.cloud = "saving";
-  ghSaveAnalysis(kind + "-" + twDay8() + ".json", entry)
-    .then(r => { rec.cloud = r.ok ? "ok" : "err:" + (r.err || "未知錯誤"); rerender(); });
-}
-// ---------- 雲端儲存共用結束 ----------
-// 雲端儲存狀態 → meta 補充行（saving 中不顯示；成功/失敗各一行）
-const cloudLineHtml = c => c === "ok" ? `<div class="insight-meta">☁已存雲端（其他裝置約 5 分鐘後可見）</div>`
-  : c === "nokey" ? `<div class="insight-meta">GitHub PAT 本分頁未載入，未存雲端（只存本機）</div>`
-  : (typeof c === "string" && c.indexOf("err:") === 0) ? `<div class="insight-meta">⚠雲端儲存失敗：${escI(c.slice(4))}</div>` : "";
-// 極簡 markdown→HTML（LLM 輸出用）：標題/清單/粗體/行內碼/表格/段落。夠用即可，不引入外部庫。
-function mdToHtml(md){
-  const esc2 = s => s.replace(/[&<>]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-  const inline = s => esc2(s).replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
-    .replace(/`([^`]+)`/g,"<code>$1</code>");
-  const lines = String(md||"").split("\n");
-  let html = "", i = 0;
-  while (i < lines.length){
-    const ln = lines[i];
-    if (/^\s*\|.*\|\s*$/.test(ln) && i+1<lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1])){
-      const cell = r => r.replace(/^\s*\|/,"").replace(/\|\s*$/,"").split("|").map(c=>c.trim());
-      const head = cell(ln); i += 2;
-      let body = "";
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])){ body += "<tr>"+cell(lines[i]).map(c=>`<td>${inline(c)}</td>`).join("")+"</tr>"; i++; }
-      html += `<table><thead><tr>${head.map(c=>`<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
-      continue;
-    }
-    let m;
-    if ((m = ln.match(/^##\s+(.*)/))) html += `<h2>${inline(m[1])}</h2>`;
-    else if ((m = ln.match(/^###\s+(.*)/))) html += `<h3>${inline(m[1])}</h3>`;
-    else if (/^\s*[-*]\s+/.test(ln)){
-      let items = "";
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])){ items += `<li>${inline(lines[i].replace(/^\s*[-*]\s+/,""))}</li>`; i++; }
-      html += `<ul>${items}</ul>`; continue;
-    }
-    else if (ln.trim()==="") { /* skip */ }
-    else html += `<p>${inline(ln)}</p>`;
-    i++;
-  }
-  return html;
-}
-// 個股代號→Yahoo 技術分析連結（三站逐字相同：postmkt / taiwan-flow-live-v2 /
-// taiwan-stock-news，修改請三站同步）。在 mdToHtml 輸出後呼叫；用 tag 切分法只處理
-// 標籤外的文字片段，不破壞既有 HTML、也天然不會重包已在 <a> 內的文字。
-// 防誤連雙層：①候選 ∈ knownSet（頁面記憶體已知代號）②兜底＝代號後緊跟中文股名
-// （首字不在單位黑名單）。緊鄰英數/小數點、或後接 -、/（日期 2026-07-11）皆不連。
-function linkifyStocks(html, knownSet){
-  const BLACK = "年月日時分點張口億萬元筆家檔次倍天週股"; // 單位/時間字：後接這些多半不是股名
-  const CJK = ch => !!ch && /[一-鿿]/.test(ch);
-  const link = c => `<a href="https://tw.stock.yahoo.com/quote/${c}/technical-analysis" target="_blank" rel="noopener" class="slink">${c}</a>`;
-  return String(html||"").split(/(<[^>]*>)/).map(seg => {
-    if (seg.charAt(0) === "<") return seg;
-    return seg.replace(/(00[0-9]{3,4}[A-Z]?|[0-9]{4}[A-Z]?)/g, (m, _g, off) => {
-      const prev = seg.charAt(off-1), next = seg.charAt(off+m.length);
-      const n2 = seg.charAt(off+m.length+1), n3 = seg.charAt(off+m.length+2);
-      if (/[0-9A-Za-z.]/.test(prev) || /[0-9.\-\/]/.test(next)) return m;
-      if (CJK(next)){
-        // 兜底：後緊跟中文股名。首字在黑名單→不連（含集合內代號，防「2026年」誤連）；
-        // 「元」例外：元+中文次字視為元大/元太等股名，但「元大關」（千元大關）除外。
-        const ok = next === "元" ? (CJK(n2) && !(n2 === "大" && n3 === "關"))
-                                 : !BLACK.includes(next);
-        return ok ? link(m) : m;
-      }
-      return (knownSet && knownSet.has(m)) ? link(m) : m;
-    });
-  }).join("");
-}
-// 已知個股代號集合（linkifyStocks 主驗證用）：state.cl 分類表 key 即全部上市櫃代號；
-// 資料未載入時回空 Set（此時只剩兜底規則，行為仍安全）。
-function stockCodeSet(){
-  const set = new Set();
-  if (state.cl) for (const c in state.cl) set.add(String(c));
-  return set;
-}
-// 從 state.live 彙整成給 LLM 的精簡文字（不 dump 全量，只取關鍵訊號欄位）。
-// 日期對齊機制照 postmkt：primary=主資料日、各段用 dlabel 標注自己的資料日，
-// 不同日的段落標警告避免跨日直接比較。回傳 {text, primary, dates}。
-function insightGatherContext(){
-  const live = state.live;
-  if(!live) return { text:"", primary:"", dates:{} };
-  const parts = [];
-  // 主資料日：ts 內含日期就用 ts，否則由 generated_at 換算台灣日期
-  const tsm = String(live.ts||"").match(/\d{4}[-\/]\d{2}[-\/]\d{2}/);
-  const primary = tsm ? tsm[0].replace(/\//g,"-")
-    : (live.generated_at ? new Date(live.generated_at).toLocaleDateString("sv-SE",{timeZone:"Asia/Taipei"}) : "");
-  const dates = {};
-  const norm = s => String(s||"").replace(/\//g,"-");
-  const dlabel = (name, secDate) => {
-    dates[name] = secDate || "?";
-    if (!secDate) return `【${name}（資料日不明）】`;
-    if (norm(secDate) === norm(primary)) return `【${name}（資料日 ${secDate}）】`;
-    return `【${name}（⚠資料日 ${secDate}，與主資料日 ${primary} 不同，請勿與其他段落跨日直接比較）】`;
-  };
-  const f1 = v => v==null ? "—" : v.toFixed(1);
-  const f2s = v => v==null ? "—" : (v>0?"+":"")+v.toFixed(2);
-  // a. 大盤：加權/櫃買指數 ＋ 漲跌家數/成交值
-  {
-    const ix = live.index||{}, mk = live.market||{};
-    const one = (label, d, m) => {
-      const l = [];
-      // chgP=漲跌點數、chg=漲跌%（worker idxOut 定義），兩者都給模型
-      if (d && d.val!=null) l.push(`${label}指數 ${d.val.toFixed(2)}（${f2s(d.chgP)}點/${f2s(d.chg)}%）成交${f1(d.amt_yi)}億`);
-      if (m) l.push(`漲${m.up??"—"}(漲停${m.up_lim||0})/跌${m.down??"—"}(跌停${m.down_lim||0})/平${m.flat??"—"}${m.amt_yi!=null?` 分類股總額${f1(m.amt_yi)}億`:""}`);
-      return l.join("，");
-    };
-    const a = one("加權", ix.tse, mk.tse), b = one("櫃買", ix.otc, mk.otc);
-    if (a||b) parts.push(`${dlabel("大盤即時", primary)}\n${[a,b].filter(Boolean).join("\n")}`);
-  }
-  // b. 產業別資金：exchange 依 tse.amt_yi 前8強＋依平均漲跌跌勢前5
-  {
-    const ex = (live.exchange||[]).map(s=>({sector:s.sector, ...(s.tse||{})})).filter(r=>(r.n||0)>0);
-    if (ex.length){
-      const line = r => `${r.sector} 成交${f1(r.amt_yi)}億 平均${f2s(r.avg_chg)}% 貢獻${f2s(r.pts)}點 漲${r.up}/跌${r.down}(${r.n}檔)`;
-      const top = [...ex].sort((a,b)=>(b.amt_yi||0)-(a.amt_yi||0)).slice(0,8);
-      const weak = [...ex].filter(r=>(r.avg_chg||0)<0).sort((a,b)=>(a.avg_chg||0)-(b.avg_chg||0)).slice(0,5);
-      const seg = [`資金前8強：\n${top.map(line).join("\n")}`];
-      if (weak.length) seg.push(`跌勢前5：\n${weak.map(line).join("\n")}`);
-      parts.push(`${dlabel("產業別資金（加權市場）", primary)}\n${seg.join("\n")}`);
-    }
-  }
-  // c. 資金湧入：flow.subs 依集中10分(c1) 前12；盤前 flow=null 明確註明
-  {
-    const fl = live.flow;
-    if (!fl || !(fl.subs||[]).length){
-      parts.push(`${dlabel("次產業盤中資金集中", primary)}\n盤前，無盤中資金集中資料。`);
-    } else {
-      const subs = [...fl.subs].sort((a,b)=>((b.c1!=null?b.c1:(b.d_yi||0))-(a.c1!=null?a.c1:(a.d_yi||0)))).slice(0,12);
-      const line = s => `${cleanSub(s.name)} 近10分${f1(s.d_yi)}億 集中10分${s.c1==null?"—":s.c1.toFixed(2)}× 集中30分${s.c2==null?"—":s.c2.toFixed(2)}× 窗內${f2s(s.ret)}%`;
-      parts.push(`${dlabel("次產業盤中資金集中（依集中10分倍數）", primary)}\n${subs.map(line).join("\n")}`);
-    }
-  }
-  // d. 個股資金集中：sval 解碼，篩有盤中欄位(c10) 者，依 c10 前15；無盤中欄位則整段略過
-  {
-    const rows = Object.keys(live.stocks||{}).map(c=>{const v=sval(c); return v&&v.c10!=null?{c,...v}:null;})
-      .filter(Boolean).sort((a,b)=>((b.c10!=null?b.c10:(b.c30||0))-(a.c10!=null?a.c10:(a.c30||0)))).slice(0,15);
-    if (rows.length){
-      const line = r => {
-        const nm = (state.cl && state.cl[r.c] && state.cl[r.c].n) || "";
-        return `${r.c}${nm} 集中10分${r.c10==null?"—":r.c10.toFixed(2)}×/30分${r.c30==null?"—":r.c30.toFixed(2)}× 漲跌${f2s(r.chg)}% 量${r.vol==null?"—":Math.round(r.vol)}張 投信連買${r.it||0}日/外資連買${r.fi||0}日 法人強度${r.ints==null?"—":f2s(r.ints)}%`;
-      };
-      parts.push(`${dlabel("個股盤中資金集中 前15（依集中10分倍數）", primary)}\n${rows.map(line).join("\n")}`);
-    }
-  }
-  // e. 即時一覽快照（第三期 additive）：重用 ovComputeSubAgg 的次產業聚合，只讀即時欄位
-  //    （amt/pts/f30/chg/up/down/n 與 index.chgP、market 漲跌家數），不碰 c1/c2/y/it/fi/y1/y2/ints/nl/lw。
-  //    此段加在既有語境之後，失敗時靜默略過、不影響前面段落。
-  if (state.cl && live.stocks){
-    try{
-      const agg = Object.values(ovComputeSubAgg());
-      if (agg.length){
-        const seg = [];
-        const fmt = s => `${cleanSub(s.name)} ${(s.pts>0?"+":"")+s.pts.toFixed(1)}點`;
-        const lift = [...agg].filter(s=>s.pts>0).sort((a,b)=>b.pts-a.pts).slice(0,5);
-        const drag = [...agg].filter(s=>s.pts<0).sort((a,b)=>a.pts-b.pts).slice(0,3);
-        if (lift.length) seg.push(`貢獻拉抬前5（次產業）：${lift.map(fmt).join("、")}`);
-        if (drag.length) seg.push(`貢獻拖累前3（次產業）：${drag.map(fmt).join("、")}`);
-        const ix = (live.index&&live.index.tse)||{};
-        if (ix.chgP){
-          const top5 = Object.keys(live.stocks).filter(c=>(state.cl[c]||{}).t==="twse")
-            .map(c=>Math.abs((sval(c)||{}).pts||0)).sort((a,b)=>b-a).slice(0,5).reduce((a,b)=>a+b,0);
-          seg.push(`貢獻集中度：|貢獻點|前5個股合計 ${top5.toFixed(1)} 點，佔指數漲跌 ${(top5/Math.abs(ix.chgP)*100).toFixed(0)}%`);
-        }
-        const mkt30 = live.flow && live.flow.mkt && live.flow.mkt.d30_yi;
-        const mktAmt = (live.market&&live.market.tse&&live.market.tse.amt_yi)||0;
-        if (mkt30 && mktAmt){
-          const rising = agg.map(s=>{
-            const fullDay=(s.amt/1e8)/mktAmt*100, now30=(s.f30/1e8)/mkt30*100;
-            return {name:s.name, fullDay, now30, diff:now30-fullDay};
-          }).sort((a,b)=>b.diff-a.diff).slice(0,3);
-          seg.push(`近30分成交佔比升幅前3（次產業，全日→近30分）：${rising.map(r=>`${cleanSub(r.name)} ${r.fullDay.toFixed(1)}%→${r.now30.toFixed(1)}%`).join("、")}`);
-        } else seg.push(`近30分成交佔比升幅：盤中短窗資金未生效，此項略過。`);
-        const m = live.market||{};
-        const up=((m.tse&&m.tse.up)||0)+((m.otc&&m.otc.up)||0), down=((m.tse&&m.tse.down)||0)+((m.otc&&m.otc.down)||0);
-        const flat=((m.tse&&m.tse.flat)||0)+((m.otc&&m.otc.flat)||0);
-        if (up+down+flat>0) seg.push(`漲跌家數廣度：漲${up}／平${flat}／跌${down}`);
-        if (seg.length) parts.push(`${dlabel("即時一覽快照", primary)}\n${seg.join("\n")}`);
-      }
-    }catch(e){ /* 快照段組裝失敗不影響既有語境 */ }
-  }
-  return { text: parts.join("\n\n"), primary, dates };
-}
-// 打開 adaptive thinking：Opus 4.8 省略 thinking=不思考，故明確指定；effort medium 平衡
-// 深度與延遲；只取 text block(thinking display 預設 omitted，不渲染思考)。max_tokens 16000：
-// thinking 與回覆文字共用同一份額度，Sonnet 5 已移除 budget_tokens（送出即 400），無法單獨
-// 限制 thinking；原本 8000 在盤後分析那類大 context 上會被 thinking 吃光而回不出文字。
-// ---- 本次費用估算（三站逐字相同，改動需同步三站）----
-// 依 usage 與 model 估算本次「摘要分析」費用。定價＝Anthropic 第一方 API 每百萬 token 美元價
-// （來源：claude-api skill 定價表，快取日 2026-06-24：Opus 4.8 $5/$25、Sonnet 5 $2/$10，即該表
-// 所列現行價，非限時優惠；舊註記「Sonnet 5 intro 價 2026-08-31 到期後回 $3/$15」與該表不符，已移除）。
-// USD_TWD 為約略匯率、會浮動，僅供估算。
-const INSIGHT_PRICES = {            // [input, output] USD / 1M tokens
-  "claude-opus-4-8": [5, 25],
-  "claude-sonnet-5": [2, 10],       // 2026-08-29 依官方現行價更正（原誤植 3/15）
-};
-const USD_TWD = 31.5;
-function insightCostText(usage, model){
-  if(!usage) return "";
-  const p = INSIGHT_PRICES[model];
-  if(!p) return "";
-  const inp = usage.input_tokens || 0;
-  const out = usage.output_tokens || 0;
-  const cr  = usage.cache_read_input_tokens || 0;
-  const cw  = usage.cache_creation_input_tokens || 0;
-  // Message Batches 為半價（claude-api skill 定價表：batch 以 50% 成本非同步執行）。自動彙總場
-  // （build_summary.py 走 batch）的 usage 會帶 service_tier:"batch"，同一組單價須打 5 折，否則
-  // 高估一倍；瀏覽器單發是 "standard"，走 disc=1，既有場次數字不變。
-  const disc = usage.service_tier === "batch" ? 0.5 : 1;
-  const usd = (inp*p[0] + cw*p[0]*1.25 + cr*p[0]*0.1 + out*p[1]) * disc / 1e6;
-  const twd = usd * USD_TWD;
-  const su = usd < 0.1 ? usd.toFixed(4) : usd.toFixed(3);
-  return "　估 ≈ US$" + su + "（≈ NT$" + twd.toFixed(1) + "）";
-}
-// signal 為可選 AbortSignal（中斷用），不傳＝行為不變；
-// 中斷時把 AbortError 轉成好讀的「已手動中斷」。
-// 【三站同步】本函式在 postmkt／taiwan-flow-live-v2／taiwan-stock-news 逐字一致，改動需同步三站。
-async function callClaude(key, model, system, userMsg, signal){
-  try{
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method:"POST",
-      headers:{ "content-type":"application/json", "x-api-key":key,
-        "anthropic-version":"2023-06-01", "anthropic-dangerous-direct-browser-access":"true" },
-      body: JSON.stringify({ model, max_tokens:16000,
-        thinking:{ type:"adaptive" }, output_config:{ effort:"medium" },
-        system, messages:[{role:"user",content:userMsg}] }),
-      signal
-    });
-    const j = await r.json();
-    if (!r.ok || (j.type==="error")) throw new Error((j.error && j.error.message) || ("HTTP "+r.status));
-    if (j.stop_reason === "refusal") throw new Error("模型基於安全政策婉拒本次請求");
-    const text = (j.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("\n");
-    // adaptive thinking 吃滿 max_tokens 時只回 thinking block、沒有 text block，text 會靜靜落成
-    // 空字串並被上層當成功（2026-07-27 自動場：6 份中 3 份 output=8000/thinking≈8000、text 為空，
-    // 彙總層只好自行宣告「為空白」）。這裡當失敗丟出，讓上層落 ok:false 佔位而非靜默空白。
-    if (!text.trim()) throw new Error("回應無 text 內容（stop_reason="+(j.stop_reason||"?")+"），可能是 thinking 佔滿 max_tokens");
-    return { text, stop_reason: j.stop_reason || null, usage: j.usage || null };
-  }catch(e){
-    if (e && e.name === "AbortError") throw new Error("已手動中斷");
-    throw e;
-  }
-}
-async function runInsight(){
-  if (!anthKey()){ alert("請先在上方載入 Anthropic API key"); return; }
-  state.insightLoading = true; state.insightErr = null; render();
-  try{
-    const g = insightGatherContext();
-    if (!g.text.trim()) throw new Error("即時資料尚未載入完成，請稍候再試");
-    const SYS = "你是積極的台股盤中即時資金流分析師。任務：彙整本頁即時類股資金動態，產出以「找出盤中 alpha 標的」為核心的洞見與可操作建議。"
-      + "要求：(1) 進出建議一律以『同向共振』為基礎——多個即時訊號指向同一方向才算有效（例：個股資金集中度飆升＋所屬產業資金同步湧入＋外資或投信連買＝資金共識偏多；多源同步偏空亦然）。"
-      + "(2) 只聚焦同向共振訊號；背離（多源方向不一致）不適合作為進出參考，一律略過、不呈現、不描述、不列背離段落。"
-      + "(3) 依即時資料呈現的資金傾向做方向性判斷，對共振標的給偏多／偏空看法與明確進出建議。"
-      + "(4) 每條洞見／建議必須點名個股代號＋可追溯的具體數據依據(集中倍數/貢獻點/連買日/漲跌%等)，禁止空泛臆測。"
-      + "(5) 洞見與建議合計不超過 10 條，挑共振最強、依據最紮實的。"
-      + "(6) 建議個股以 alpha 為首要考量，優先納入中小型標的；大型權值股(台灣50成分、2330台積電/2317鴻海/2454聯發科、金控股等)合計不得超過清單一半——這是上限而非目標，不必硬湊，中小型訊號更強就多放中小型甚至大型不放。"
-      + "(7) 個股成交量只出現在『個股盤中資金集中 前15』段的「量X張」，該段在沒有盤中資金集中資料時會整段略過、個別標的的量也可能是「—」，故個股評選不硬性套用『當日成交量 ≥ 1,000 張』門檻；量能查得到時仍應引用並優先採用達 1,000 張者，查不到者視為量能未知，仍可列入推薦但須於該檔標注『量能未知』。"
-      + "(8) 資料為盤中準即時快照(約分鐘級、20秒輪詢)，僅反映當下資金分布、非全日定論，判讀須註明時效性。"
-      + "(9) 繁體中文、markdown(## 標題、- 清單、**粗體**、可用表格)。"
-      + "結構：## 核心洞見與操作建議(≤10 條，每條＝個股代號名稱 ｜ 共振訊號 ｜ 數據依據 ｜ 方向與進出建議；大型股≤一半)／## 訊號邏輯(簡述同向共振推論)。不要有背離段落。"
-      + "最後一行附免責：以上為盤中即時資金結構的模型研判、資料為準即時快照、未經歷史回測、非投資建議、非保證獲利，僅供你自行參考。";
-    const USER = `主資料日：${g.primary}\n各段資料日：${JSON.stringify(g.dates)}\n（凡標注與主資料日不同的段落僅可單獨解讀，勿跨日比較）\n\n${g.text}`;
-    const res = await callClaude(anthKey(), state.insightModel, SYS, USER);
-    state.insight = { text: res.text, usage: res.usage, at: twNow(), date: g.primary, model: state.insightModel };
-    saveAnalysisCloud(state.insight, "insight-live",
-      { at: state.insight.at, model: state.insight.model, text: state.insight.text, usage: state.insight.usage, date: state.insight.date },
-      () => { if (state.tab === "insight") renderInsight(); });
-  }catch(e){
-    state.insightErr = String(e.message || e);
-  }
-  state.insightLoading = false; render();
-}
-function insightHtml(){
-  // crumb 的時間是**指數時間**（加權指數，缺則櫃買指數），不是個股最後成交；ts 為 null 時整段省略
-  let h = `<div class="crumb"><b>摘要分析</b>${state.live&&state.live.ts?` <span class="mut" title="加權指數（缺則櫃買指數）最後更新時刻，非個股最後成交時間">指數時間 ${escI(state.live.ts)}</span>`:""}</div>`;
-  // token 載入區（2026-10-01 改密碼管理器表單 credFormHtml；值只在本分頁記憶體）
-  if (!anthKey()){
-    h += `<div class="card" style="font-size:13px;line-height:1.6">` + credFormHtml("anth", `此功能會用你自己的 Anthropic API key 即時呼叫 Claude 產生分析。`
-      + `key 由瀏覽器密碼管理器保管、載入後只在本分頁記憶體，不會寫入網站或傳給 Anthropic 以外的任何地方；載入時會先打一次列模型 API 驗證（不產生 token 用量，推論不計費）。`) + `</div>`;
-  }
-  if (!ghToken()){
-    h += `<div class="card" style="font-size:13px;line-height:1.6">` + credFormHtml("gh", `選填：GitHub Fine-grained PAT（只勾 postmkt repo、Contents Read/write）→ 分析結果自動存雲端跨裝置讀取；不載入則只存本機。讀取歷史不需要 token。載入時會先唯讀查一次 postmkt repo 驗證——這只證明 PAT 有效，postmkt 是 public repo，不證明它有 Contents 寫入權限；權限不足要到實際存雲端時才會顯示錯誤。`) + `</div>`;
-  }
-  const modelOpts = INSIGHT_MODELS.map(([v,l])=>`<option value="${v}"${state.insightModel===v?" selected":""}>${escI(l)}</option>`).join("");
-  h += `<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">`
-    + `<button class="btn" data-insight-run>${state.insight?"🔄 重新分析":"🔍 產生 AI 摘要分析"}</button>`
-    + `<select id="insightModelSel" style="background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:6px 10px;font-size:13px;outline:none;cursor:pointer">${modelOpts}</select>`
-    + (anthKey()?`<span class="mut" style="font-size:11px;cursor:pointer" data-anth-clear>Anthropic key 本分頁已載入（點此清除）</span>`:"")
-    + (ghToken()?`<span class="mut" style="font-size:11px;cursor:pointer" data-gh-clear>GitHub PAT 本分頁已載入（點此清除）</span>`:"")
-    + `</div><div class="insight-note">分析範圍：大盤（加權/櫃買指數、漲跌家數）、產業別資金強弱、次產業資金湧入/退出、個股即時資金集中與投信/外資連買。`
-    + `資料為盤中即時、約每 20 秒更新的快照（盤前無盤中集中資料，該段自動略過）。`
-    + `已開啟 adaptive thinking（模型先推理再輸出，命中率較高、略慢）。每次分析約消耗數千 token（費用計入你的 Anthropic 帳戶）。</div></div>`;
-  if (state.insightLoading){ h += `<div class="loading">Claude 分析中…（依資料量約需 10-30 秒）</div>`; return h; }
-  if (state.insightErr){ h += `<div class="card" style="font-size:13px">分析失敗：${escI(state.insightErr)}</div>`; return h; }
-  if (state.insight){
-    const u = state.insight.usage;
-    const tok = u ? `輸入 ${num((u.input_tokens||0)+(u.cache_read_input_tokens||0)+(u.cache_creation_input_tokens||0))}／輸出 ${num(u.output_tokens||0)} token` : "token數不明";
-    h += `<div class="insight-meta">生成時間 ${escI(state.insight.at)}（台灣）· 資料日 ${escI(state.insight.date||"—")} · 模型 ${escI(state.insight.model||state.insightModel)} · 本次 ${tok}${insightCostText(u, state.insight.model||state.insightModel)}</div>`;
-    h += cloudLineHtml(state.insight.cloud);
-    h += `<div class="insight-card insight-md">${linkifyStocks(mdToHtml(state.insight.text), stockCodeSet())}</div>`;
-  }
-  h += cloudHistSectionHtml();
-  return h;
-}
-// ---------- 雲端歷史（近3日；只列本站 insight-live，讀取免 token） ----------
-const CLOUD_RAW = "https://raw.githubusercontent.com/shihpc/postmkt/main/data/analyses/";
-const CLOUD_KIND = "insight-live";
-// 近 n 個台北日 YYYYMMDD（今日在前；休市日檔案不存在→404 靜默略過）
-const twDayList = n => Array.from({length:n}, (_,i) =>
-  new Date(Date.now()-i*864e5).toLocaleDateString("sv-SE",{timeZone:"Asia/Taipei"}).replace(/-/g,""));
-let CLOUD_HIST; // undefined=未載入、"loading"=載入中、陣列=完成
-let cloudOpen = null;
-function cloudLoadHist(){
-  CLOUD_HIST = "loading";
-  const files = twDayList(3).map(d => ({ file:`${CLOUD_KIND}-${d}.json`, day:d }));
-  Promise.all(files.map(f => fetch(CLOUD_RAW + f.file + "?t=" + Date.now())
-      .then(r => r.ok ? r.json() : null).catch(() => null)))
-    .then(res => {
-      const items = [];
-      res.forEach((arr,i) => { if (Array.isArray(arr)) arr.forEach(e => items.push({ ...files[i], entry:e })); });
-      items.sort((a,b) => String(b.entry.at||"").localeCompare(String(a.entry.at||"")));
-      CLOUD_HIST = items;
-    })
-    .then(() => { if (state.tab === "insight") renderInsight(); });
-}
-function cloudHistSectionHtml(){
-  let h = `<div class="crumb"><b>雲端歷史（近3日）</b> <span class="mut">本站摘要，存於 GitHub postmkt repo · 點列展開閱讀</span></div>`;
-  if (CLOUD_HIST === undefined){ cloudLoadHist(); return h + `<div class="loading">載入雲端歷史…</div>`; }
-  if (CLOUD_HIST === "loading") return h + `<div class="loading">載入雲端歷史…</div>`;
-  if (!CLOUD_HIST.length) return h + `<div class="loading">尚無雲端儲存（載入 GitHub PAT 後自動儲存）</div>`;
-  h += `<div class="card" style="padding:8px 12px">` + CLOUD_HIST.map((it,i) => {
-    const dd = it.day.slice(0,4)+"-"+it.day.slice(4,6)+"-"+it.day.slice(6);
-    return `<div class="clk" data-cloud-open="${i}" style="padding:4px 0${cloudOpen===i?";font-weight:700":""}">`
-      + `${dd} 即時摘要 <span class="mut" style="font-size:11px">${escI(String(it.entry.at||"").slice(11,16))}${it.entry.model?` · ${escI(it.entry.model)}`:""}</span></div>`;
-  }).join("") + `</div>`;
-  const cur = cloudOpen != null ? CLOUD_HIST[cloudOpen] : null;
-  if (cur){
-    const u = cur.entry.usage;
-    const tok = u ? `輸入 ${num((u.input_tokens||0)+(u.cache_read_input_tokens||0)+(u.cache_creation_input_tokens||0))}／輸出 ${num(u.output_tokens||0)} token` : "token數不明";
-    h += `<div class="insight-meta">雲端 即時摘要 · 生成時間 ${escI(cur.entry.at||"")}（台灣）· 資料日 ${escI(cur.entry.date||"—")} · 模型 ${escI(cur.entry.model||"—")} · ${tok}${insightCostText(u, cur.entry.model)}</div>`;
-    h += `<div class="insight-card insight-md">${linkifyStocks(mdToHtml(cur.entry.text||""), stockCodeSet())}</div>`;
-  }
-  return h;
-}
-function renderInsight(){
-  // v2 有 20 秒自動刷新會重繪 main：**只有自動刷新那條路徑**（pull(false) 期間 PULL_AUTO=true）在焦點位於
-  // 憑證表單內時跳過，避免清空正在輸入／自動填入的值。使用者觸發的重繪（手動 render、runInsight 完成、
-  // 雲端歷史、存雲端回呼、載入成功）一律照畫——2026-10-01 驗收退回：原版「任一密碼欄有值就跳過所有重繪」
-  // 會讓摘要結果出不來。
-  if(PULL_AUTO){
-    const act=document.activeElement;
-    if(act&&act.closest&&act.closest("#main form[data-cred]"))return;
-  }
-  document.getElementById("main").innerHTML = insightHtml();
-  document.querySelectorAll("#main .scrollbox").forEach(b=>b.style.maxHeight="none");
-}
-document.addEventListener("click", e => {
-  const rn = e.target.closest("[data-insight-run]");
-  if (rn){ runInsight(); return; }
-  const cl2 = e.target.closest("[data-anth-clear]");
-  if (cl2){ credClear("anth"); render(); return; }
-  const gc2 = e.target.closest("[data-gh-clear]");
-  if (gc2){ credClear("gh"); render(); return; }
-  const co2 = e.target.closest("[data-cloud-open]");
-  if (co2){ const i=+co2.dataset.cloudOpen; cloudOpen = cloudOpen===i?null:i; renderInsight(); return; }
-});
-document.addEventListener("change", e => {
-  if (e.target.id === "insightModelSel"){ state.insightModel = e.target.value; localStorage.setItem("insight_model", e.target.value); }
-});
+// 舊版明文金鑰清除：2026-10-01 前四站（同 origin shihpc.github.io）把金鑰明文存 localStorage，
+// 載入頁面即無條件刪除這四把舊 key（只 removeItem、不讀值、不 setItem）。摘要分析 tab 移除後仍保留，
+// 讓久未造訪的裝置殘留的明文金鑰也會被清掉。
+const CRED_LEGACY_KEYS = ["anthropic_key", "gh_token", "fm_token", "tf_gh_token"];
+function credLegacyPurge(){ for (const k of CRED_LEGACY_KEYS){ try{ localStorage.removeItem(k); }catch(e){} } }
+credLegacyPurge();
 
 // ---- 即時一覽 tab（第一期：儀表列/定調句/貢獻長條/強弱總表）----
 // 全即時原則：只取 chg/amt/pts/dp/close/f10/f30（原始短窗Δ額，無5日基準正規化）與 flow.mkt；
@@ -2291,9 +1758,6 @@ function ovDashboard(){
 function ovHeadline(){
   const ix=ovIndexView().tse||{};   // 第五期：回放時為重建近似指數
   if(ix.chgP==null)return `<div class="ovsent mut">大盤資料載入中…</div>`;
-  // 第三期：定調句框右緣「AI 深入解讀」→ 切到摘要分析 tab（不自動呼叫 Claude，沿用該 tab 既有按鈕流程）
-  // 第五期：回放中隱藏（insight 語境是即時快照，與回放畫面不一致）
-  const aiBtn=OV_REPLAY?"":`<button class="seg2" data-ov-insight style="float:right;margin-left:8px">AI 深入解讀 →</button>`;
   const pIdx=ix.chgP;
   const subs=Object.values(OV_SUB_CACHE).filter(s=>s.n>=3);
   const flowOk=!OV_REPLAY&&!!(state.live.flow&&state.live.flow.mkt&&state.live.flow.mkt.d30_yi);
@@ -2309,7 +1773,7 @@ function ovHeadline(){
     const parts=[];
     if(up1&&up1.pts>0)parts.push(`上有${escI(cleanSub(up1.name))}（${sgnTxt(up1.pts)}點）`);
     if(dn1&&dn1.pts<0)parts.push(`下有${escI(cleanSub(dn1.name))}（${sgnTxt(dn1.pts)}點）`);
-    return `<div class="ovsent">${aiBtn}多空拉鋸：大盤${sgnTxt(pIdx)}點（${pctTxt(ix.chg)}）。${parts.join("，")}${parts.length?"。":""}`+
+    return `<div class="ovsent">多空拉鋸：大盤${sgnTxt(pIdx)}點（${pctTxt(ix.chg)}）。${parts.join("，")}${parts.length?"。":""}`+
       `${flowOk?"":`<span class="mut">${flowSuffix}</span>`}</div>`;
   }
   const isUp=pIdx>0;
@@ -2333,7 +1797,7 @@ function ovHeadline(){
     .sort((a,b)=>isUp?a.pts-b.pts:b.pts-a.pts).slice(0,2);
   let dragClause="";
   if(dragCandidates.length)dragClause=`；${dragCandidates.map(s=>escI(cleanSub(s.name))).join("、")}小幅${isUp?"拖累":"助漲"}`;
-  return `<div class="ovsent">${aiBtn}大盤 ${sgnTxt(pIdx)} 點：${topClause||"資料不足"}${shareClause}${dragClause}。</div>`;
+  return `<div class="ovsent">大盤 ${sgnTxt(pIdx)} 點：${topClause||"資料不足"}${shareClause}${dragClause}。</div>`;
 }
 // 貢獻點發散長條三視角：次產業(自聚合)／產業鏈(直接用 live.chain 既有加總)／個股(僅前5拉抬+前5拖累，無殘差)
 function ovContribItems(view){
@@ -2442,8 +1906,6 @@ function renderOverview(force){
   if(open){const dd=document.getElementById("ddOv");if(dd)dd.scrollIntoView({behavior:"smooth",block:"start"});}
 }
 document.addEventListener("click",e=>{const b=e.target.closest("#ovExpand");if(!b)return;state.sub.ov.expandAll=!state.sub.ov.expandAll;render();});
-// 第三期：定調句旁「AI 深入解讀」→ 切到摘要分析 tab（render() 會同步 nav 高亮；不自動觸發分析）
-document.addEventListener("click",e=>{const b=e.target.closest("[data-ov-insight]");if(!b)return;state.tab="insight";state.pool=null;render();});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-ovview]");if(!b)return;state.sub.ov.view=b.dataset.ovview;render();});
 // 資金地圖 treemap 下鑽/回退：產業鏈→次產業→個股，點麵包屑逐層回退
 document.addEventListener("click",e=>{
@@ -2789,8 +2251,6 @@ function render(){
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===state.tab));
   // 即時一覽 tab：隱藏加權/櫃買卡（其它 tab 照舊）
   document.getElementById("mkcard").style.display=(state.tab==="ov")?"none":"";
-  // 摘要分析：未載入 live 也要能顯示 key 輸入 UI（安全通過，不擋在 live/cl 檢查之後）
-  if(state.tab==="insight"){if(state.live&&state.cl)renderMarket();renderInsight();return;}
   if(state.tab==="ov"){if(!state.live||!state.cl){document.getElementById("main").innerHTML='<div class="loading">載入中…</div>';return;}renderOverview();return;}
   if(!state.live||!state.cl){document.getElementById("main").innerHTML='<div class="loading">載入中…</div>';return;}
   renderMarket();
@@ -2870,7 +2330,6 @@ function liveUsable(j){
 }
 // 抓一次即時資料並重繪；manual=true 時在按鈕顯示狀態。in-flight 防重疊（慢回應時自動刷新不疊發）
 let pulling=false;
-let PULL_AUTO=false;   // 自動刷新（pull(false)）觸發的 render 期間為 true；renderInsight 據此決定是否讓位給憑證表單
 async function pull(manual){
   if(pulling)return; pulling=true;
   const btn=document.getElementById("refresh");let old;
@@ -2878,7 +2337,7 @@ async function pull(manual){
   try{
     const j=await loadJSON(liveURL(),FETCH_CACHE.live);
     // 第五期：回放中暫停自動重繪（state.live 照更新，「回到即時」立即接上最新盤面）
-    if(liveUsable(j)){state.liveErr=false;state.live=j;if(!(OV_REPLAY&&state.tab==="ov")){PULL_AUTO=!manual;try{render();}finally{PULL_AUTO=false;}}}
+    if(liveUsable(j)){state.liveErr=false;state.live=j;if(!(OV_REPLAY&&state.tab==="ov"))render();}
   }catch(e){ if(manual)alert("更新失敗："+(e.message||e)); }
   finally{ pulling=false; if(manual){btn.textContent=old;btn.disabled=false;} }
 }
