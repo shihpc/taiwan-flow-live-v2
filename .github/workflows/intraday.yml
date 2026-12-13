@@ -33,7 +33,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 2026-12-13 備援守門：GitHub 排程常晚 8~19 小時才跑；排程觸發時若產物已是這班負責的那天
+  # （Worker 主班已產出）就跳過 build。手動／Worker dispatch 一律照跑。見 src/backup_guard.py。
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        uses: ./.github/actions/backup-guard
+        with:
+          product: data/intraday/{date}.json
   build:
+    needs: guard
+    if: ${{ !cancelled() && needs.guard.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

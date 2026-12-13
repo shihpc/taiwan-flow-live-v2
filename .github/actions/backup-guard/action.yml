@@ -1,0 +1,31 @@
+name: backup-guard
+description: 排程備援班的產物若已是這班負責的那一天（主班已產出）就不跑；手動／Worker dispatch 一律照跑。見 src/backup_guard.py。
+inputs:
+  product:
+    description: 產物路徑（repo 內，可含 {date}）
+    required: true
+  field:
+    description: 日期欄位名；留空＝檔案存在即算已產出
+    required: false
+    default: ''
+outputs:
+  run:
+    description: "'true' 照跑／'false' 跳過"
+    value: ${{ steps.g.outputs.run }}
+runs:
+  using: composite
+  steps:
+    - id: g
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        SCHEDULE: ${{ github.event.schedule }}
+        PRODUCT: ${{ inputs.product }}
+        FIELD: ${{ inputs.field }}
+      run: |
+        verdict=$(python3 src/backup_guard.py "$PRODUCT" "$FIELD" 2>/dev/null || echo "run（守門程式失敗）")
+        echo "$verdict"
+        case "$verdict" in
+          skip*) echo "run=false" >> "$GITHUB_OUTPUT"; echo "::notice::$verdict" ;;
+          *)     echo "run=true"  >> "$GITHUB_OUTPUT" ;;
+        esac
