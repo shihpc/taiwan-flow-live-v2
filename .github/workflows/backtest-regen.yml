@@ -12,7 +12,8 @@ name: backtest-regen
 #                    report_sorting.md 和 repo 裡已 commit 的那份逐字比對。
 #   → 抓得到的是「腳本改了但報告沒重跑」「報告被手改過」這類 backtest.yml 驗不出的漂移。
 #
-# 不一致時的處置：**只報不改**。本班故意不 commit 重生結果——report_sorting.md 是圖卡規格
+# 不一致時的處置：**只報不改**（2026-12-13 起數字小差在容許內算通過，見 backtest/regen_compare.py；
+# 文字／結論字樣不同或數字超出容許才轉紅）。本班故意不 commit 重生結果——report_sorting.md 是圖卡規格
 # 的唯一回測依據，讓排程自動覆蓋等於讓機器人偷改已定案的結論。差異印在 log，job 轉紅，
 # 由 notify-failure 開 issue，人看過 diff 再決定是「重跑補 commit」還是「腳本改錯要回退」。
 #
@@ -111,19 +112,12 @@ jobs:
         run: python backtest/run_sorting.py
 
       - name: 比對重生報告與已 commit 版本
+        # 2026-12-13 使用者裁定「容許小誤差」：FinMind 事後修訂歷史會讓數字差一點點（12-02 實例
+        # 勝率 43.3%→43.4%、N 37427→37429），結論不變卻每次紅燈。改由 backtest/regen_compare.py
+        # 比：文字骨架（含結論字樣、行數、日期）必須相同，數字只容許小差；超出才紅燈。仍只報不改。
         run: |
-          if git diff --quiet -- backtest/report_sorting.md; then
-            echo "OK: 重生的 report_sorting.md 與 repo 內容逐字相同"
-            exit 0
-          fi
-          echo "::error::report_sorting.md 重生後與已 commit 版本不一致（腳本與報告不同步，或報告被手改）"
-          echo "----- diff（已 commit ← 重生）-----"
-          git --no-pager diff -- backtest/report_sorting.md
-          echo "-----------------------------------"
-          echo "判讀順序：①先確認不是 FinMind 事後修訂歷史造成的資料差異；"
-          echo "②若是腳本變更造成 → 本機重跑 run_sorting.py 後 commit 新報告；"
-          echo "③若是報告被手改 → 以腳本產出為準還原。本班不自動 commit。"
-          exit 1
+          git show HEAD:backtest/report_sorting.md > "$RUNNER_TEMP/report_sorting.committed.md"
+          python backtest/regen_compare.py "$RUNNER_TEMP/report_sorting.committed.md" backtest/report_sorting.md
 
       # 存快取：`if: always()` ＝ 比對失敗（exit 1）、腳本爆掉、job 被取消時都照存。
       # 這一步本身不該把 job 弄紅（快取存不進去不影響本班結論），故 continue-on-error。
