@@ -8,6 +8,10 @@ inputs:
     description: 日期欄位名；留空＝檔案存在即算已產出
     required: false
     default: ''
+  min_after:
+    description: 選填 HH:MM（台北）；另要求產物 generated_at ≥ 該日此刻才算已產出
+    required: false
+    default: ''
 outputs:
   run:
     description: "'true' 照跑／'false' 跳過"
@@ -22,8 +26,9 @@ runs:
         SCHEDULE: ${{ github.event.schedule }}
         PRODUCT: ${{ inputs.product }}
         FIELD: ${{ inputs.field }}
+        MIN_AFTER: ${{ inputs.min_after }}
       run: |
-        verdict=$(python3 src/backup_guard.py "$PRODUCT" "$FIELD" 2>/dev/null || echo "run（守門程式失敗）")
+        verdict=$(python3 src/backup_guard.py "$PRODUCT" "$FIELD" "$MIN_AFTER" 2>/dev/null || echo "run（守門程式失敗）")
         echo "$verdict"
         case "$verdict" in
           skip*) echo "run=false" >> "$GITHUB_OUTPUT"; echo "::notice::$verdict" ;;

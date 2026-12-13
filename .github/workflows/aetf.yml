@@ -33,6 +33,8 @@ jobs:
         with:
           product: data/aetf/latest.json
           field: run_date
+          # 二段 22:15 備援＝Worker aetf2（台北 21:45 無條件重跑抓晚揭露）的兜底：要 21:45 後確實重跑過才跳過
+          min_after: ${{ github.event.schedule == '15 14 * * 1-5' && '21:45' || '' }}
   build:
     needs: guard
     if: ${{ !cancelled() && needs.guard.outputs.run != 'false' }}

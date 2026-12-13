@@ -118,6 +118,12 @@ def test_workflow_wiring(wf):
     prod, field = WIRED[wf]
     assert step["with"]["product"] == prod
     assert step["with"].get("field") == field
+    if wf == "aetf":
+        assert step["with"]["min_after"] == "${{ github.event.schedule == '15 14 * * 1-5' && '21:45' || '' }}"
+        crons = [c["cron"] for c in d[True]["schedule"]]
+        assert "15 14 * * 1-5" in crons and "5 11 * * 1-5" in crons
+    else:
+        assert "min_after" not in step["with"]
     b = jobs["build"]
     assert b["needs"] == "guard"
     # 守門自己壞掉（輸出空）時 build 仍要跑：用 !cancelled()，且只在明確 'false' 時跳過
@@ -138,3 +144,31 @@ def test_us_yml_not_guarded_here():
     """us 自帶 --done 提早結束（#34），不重複加守門。"""
     d = yaml.safe_load((ROOT / ".github/workflows/us.yml").read_text(encoding="utf-8"))
     assert "guard" not in d["jobs"]
+
+
+# ---------- aetf 二段（min_after）----------
+
+AE = ("data/aetf/latest.json", "run_date")
+
+
+def test_aetf_stage2_not_skipped_after_stage1_only(tmp_path):
+    """一段 19:05 跑完（generated_at 19:10）→ 22:15 二段備援不得跳過。"""
+    _w(tmp_path, AE[0], {"run_date": "2026-12-11", "generated_at": "2026-12-11T19:10:00+08:00"})
+    v = decide("schedule", "15 14 * * 1-5", *AE, at("2026-12-11T14:20"), tmp_path, "21:45")
+    assert v.startswith("run")
+    # 一段備援（無 min_after）照樣可跳過
+    assert decide("schedule", "5 11 * * 1-5", *AE, at("2026-12-11T11:40"), tmp_path).startswith("skip")
+
+
+def test_aetf_stage2_skipped_when_aetf2_ran(tmp_path):
+    _w(tmp_path, AE[0], {"run_date": "2026-12-11", "generated_at": "2026-12-11T21:52:00+08:00"})
+    assert decide("schedule", "15 14 * * 1-5", *AE, at("2026-12-12T03:00"), tmp_path, "21:45").startswith("skip")
+
+
+@pytest.mark.parametrize("gen", [None, "", "garbage", "2026-12-11T21:52:00", "2026-12-12T00:10:00+08:00"])
+def test_aetf_stage2_bad_or_other_day_generated_at_runs(tmp_path, gen):
+    doc = {"run_date": "2026-12-11"}
+    if gen is not None:
+        doc["generated_at"] = gen
+    _w(tmp_path, AE[0], doc)
+    assert decide("schedule", "15 14 * * 1-5", *AE, at("2026-12-11T14:20"), tmp_path, "21:45").startswith("run")
