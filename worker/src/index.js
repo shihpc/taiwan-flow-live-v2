@@ -923,6 +923,10 @@ export async function attachFlowLast(env, live) {
 //   只是重算相同結果，無害。
 // 去重：KV `sentinel:<YYYYMMDD>:<signal>` = dispatched → 當晚該訊號不再探測；
 //   四個訊號都觸發完，整個哨兵當晚短路（只剩 KV 讀，不打 FinMind）。
+// 同輪合併（2026-12-14 使用者裁定）：同一輪內同一支 repo/workflow 已 dispatch 成功，
+//   之後落地的訊號不再重發，只寫自己的 KV（值 `coalesced`）——兩訊號同輪落地時下游
+//   只跑一次（例：margin＋daytrade 同輪落地 → postmkt build.yml 一次）。不同輪落地照舊各發一次；
+//   前一個 dispatch 失敗時不合併，後一個訊號照常嘗試 dispatch。
 // 安全：env.GH_DISPATCH_TOKEN（wrangler secret，GitHub PAT 需 repo 的 actions:write）
 //   未設定時整段直接 return，不影響 worker 既有功能。
 
@@ -1047,6 +1051,7 @@ export async function runSentinel(env, tp, fetchFn = fetch) {
   const keys = SENTINEL_SIGNALS.map((s) => sentinelKey(tp.date, s.name));
   const done = await Promise.all(keys.map((k) => env.FLOW_KV.get(k)));
   if (done.every(Boolean)) return;                            // 四訊號都觸發過 → 當晚短路
+  const firedThisRound = new Set();                           // 本輪已 dispatch 成功的 repo/wf（同輪合併）
   for (let i = 0; i < SENTINEL_SIGNALS.length; i++) {
     if (done[i]) continue;                                    // 已觸發過的訊號跳過探測（省請求）
     const sig = SENTINEL_SIGNALS[i];
@@ -1054,8 +1059,15 @@ export async function runSentinel(env, tp, fetchFn = fetch) {
     try { landed = await probeSignal(env, sig, tp.date, fetchFn); }
     catch (e) { console.log(`sentinel probe ${sig.name}:`, e && e.message); continue; }
     if (!landed) continue;                                    // 未落地 → 下輪再探
+    const target = `${sig.repo}/${sig.wf}`;
+    if (firedThisRound.has(target)) {                         // 同輪同 workflow 已觸發 → 不重發
+      await env.FLOW_KV.put(keys[i], "coalesced", { expirationTtl: 172800 });
+      console.log(`sentinel: ${sig.name} 落地，${target} 本輪已觸發 → 合併不重發`);
+      continue;
+    }
     try {
       await ghDispatch(env, sig.repo, sig.wf, fetchFn);
+      firedThisRound.add(target);
       await env.FLOW_KV.put(keys[i], "dispatched", { expirationTtl: 172800 });
       console.log(`sentinel: ${sig.name} 落地 → dispatched ${sig.repo}/${sig.wf}`);
     } catch (e) {
