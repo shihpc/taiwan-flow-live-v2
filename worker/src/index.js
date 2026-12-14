@@ -1061,7 +1061,9 @@ export async function runSentinel(env, tp, fetchFn = fetch) {
     if (!landed) continue;                                    // 未落地 → 下輪再探
     const target = `${sig.repo}/${sig.wf}`;
     if (firedThisRound.has(target)) {                         // 同輪同 workflow 已觸發 → 不重發
-      await env.FLOW_KV.put(keys[i], "coalesced", { expirationTtl: 172800 });
+      // KV 寫入失敗只 log、不中斷本輪（後面的訊號照常探測；下一輪該訊號會再發一次，冪等無害）
+      try { await env.FLOW_KV.put(keys[i], "coalesced", { expirationTtl: 172800 }); }
+      catch (e) { console.log(`sentinel coalesce KV ${sig.name}:`, e && e.message); }
       console.log(`sentinel: ${sig.name} 落地，${target} 本輪已觸發 → 合併不重發`);
       continue;
     }

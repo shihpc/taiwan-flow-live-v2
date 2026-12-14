@@ -369,5 +369,17 @@ const isPm = (u) => u.includes("/postmkt/actions/workflows/build.yml/");
   chk("news 無 token：console.error 留痕", cap.msgs.some((m) => m.includes("secret-missing-news")));
 }
 
+{ // coalesced 的 KV 寫入失敗 → 不中斷本輪：後面訊號照常探測與 dispatch（驗收非阻擋項 6a）
+  const kv = mockKV();
+  const put0 = kv.put.bind(kv);
+  kv.put = async (k, v, o) => { if (v === "coalesced") throw new Error("kv down"); return put0(k, v, o); };
+  const { calls, fetchFn } = mockNet2({ landedSet: new Set(["TaiwanStockInstitutionalInvestorsBuySell", "TaiwanStockShareholding", DS.margin, DS.daytrade]) });
+  const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
+  let threw = false;
+  try { await runSentinel(env, TP, fetchFn); } catch (e) { threw = true; }
+  chk("coalesced KV 失敗：不往外拋、四訊號都探測", !threw && calls.fin.length === 4, `threw=${threw} fin=${calls.fin.length}`);
+  chk("coalesced KV 失敗：postmkt 仍 dispatch 一次", calls.gh.filter(isPm).length === 1, calls.gh.join(" | "));
+}
+
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"}  ${pass} 通過 / ${fail} 失敗`);
 process.exit(fail === 0 ? 0 : 1);
