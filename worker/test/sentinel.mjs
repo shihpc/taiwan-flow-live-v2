@@ -269,6 +269,18 @@ const TP = taipeiParts(new Date("2026-07-14T11:00:00Z"));   // 台北 2026-07-14
   chk("dispatch 成功：四訊號齊 → 當晚短路不再探測", calls.fin === 4 && calls.gh.length === 2);
 }
 
+{ // dispatch 成功但 sentinel KV 寫入拋錯 → 只 log、不發「dispatch 失敗」告警（2026-12-15）
+  const kv = mockKV();
+  const put0 = kv.put;
+  kv.put = async (k, v, o) => { if (k.startsWith("sentinel:")) throw new Error("kv down"); return put0(k, v, o); };
+  const { calls, fetchFn } = mockNet({ ghStatus: 204 });
+  const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
+  await runSentinel(env, TP, fetchFn);
+  chk("KV 寫入失敗：dispatch 照常（flows／postmkt 各一次）", calls.gh.length === 2, calls.gh.join(" | "));
+  chk("KV 寫入失敗：不發 dispatch 失敗告警", calls.hook.length === 0, calls.hook.join("|"));
+  chk("KV 寫入失敗：不寫 sentinel-err 去重鍵", ![...kv.m.keys()].some((k) => k.includes("sentinel-err")), [...kv.m.keys()].join(","));
+}
+
 // ---- 同輪合併：分輪落地照舊各發一次；前一個失敗不合併（2026-12-14）----
 // mockNet2：依 dataset 控制是否落地，GitHub 狀態依呼叫序號給
 function mockNet2({ landedSet, ghStatuses = [] }) {
