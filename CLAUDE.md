@@ -85,7 +85,7 @@
 - **探測** `async function probeSignal`：打 FinMind `data_id=2330`、今日單日。**落地** `function signalLanded`：今日非空即落地；`daytrade` 另要求某列 `Volume>0`。
 - **四訊號**（`const SENTINEL_SIGNALS`）：`inst`（法人買賣超）、`holding`（集保持股）→ `taiwan-flows`／`daily.yml`；`margin`（融資券）、`daytrade`（當沖）→ `postmkt`／`build.yml`。
 - **dispatch**：`export function ghDispatchRequest`／`async function ghDispatch(env`，body `{ref:"main"}`，非 204 即拋錯。
-- **冪等**：KV `sentinel:<YYYYMMDD>:<signal>`（`export const sentinelKey`）、TTL 2 天；四訊號全寫入則當晚短路。**dispatch 失敗不寫 KV**（5 分後重試）並走 `alertJob`（tag `sentinel-err-<signal>`）。
+- **冪等**：KV `sentinel:<YYYYMMDD>:<signal>`（`export const sentinelKey`）、TTL 2 天；四訊號全寫入則當晚短路。**同輪合併**（2026-12-14 使用者裁定）：同一輪同一支 repo/wf 已 dispatch 成功，後到訊號不重發、KV 記 `coalesced`；分輪落地照舊各發一次。**dispatch 失敗不寫 KV**（5 分後重試、不參與合併）並走 `alertJob`（tag `sentinel-err-<signal>`）。
 - **不變式：下游 GitHub cron 全數保留為兜底，一條不刪**（管線冪等）。
 
 存檔：同名節。

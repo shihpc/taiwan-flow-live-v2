@@ -258,10 +258,68 @@ const TP = taipeiParts(new Date("2026-07-14T11:00:00Z"));   // 台北 2026-07-14
   const { calls, fetchFn } = mockNet({ ghStatus: 204 });
   const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
   await runSentinel(env, TP, fetchFn);
-  chk("dispatch 成功：四訊號 KV 皆記 dispatched", ["inst", "holding", "margin", "daytrade"].every((n) => kv.m.get(sentinelKey(TP.date, n)) === "dispatched"));
+  // 四訊號同輪落地 → 同輪合併（2026-12-14）：每支 repo/wf 只 dispatch 一次，後到的訊號 KV 記 coalesced
+  chk("dispatch 成功：先到訊號 KV 記 dispatched", ["inst", "margin"].every((n) => kv.m.get(sentinelKey(TP.date, n)) === "dispatched"));
+  chk("同輪合併：後到訊號 KV 記 coalesced", ["holding", "daytrade"].every((n) => kv.m.get(sentinelKey(TP.date, n)) === "coalesced"));
+  chk("同輪合併：四訊號都探測、GitHub 只打兩次（flows／postmkt 各一）", calls.fin === 4 && calls.gh.length === 2
+    && calls.gh.filter((u) => u.includes("/postmkt/actions/workflows/build.yml/")).length === 1
+    && calls.gh.filter((u) => u.includes("/taiwan-flows/actions/workflows/daily.yml/")).length === 1, calls.gh.join(" | "));
   chk("dispatch 成功：無告警", calls.hook.length === 0);
   await runSentinel(env, TP, fetchFn);
-  chk("dispatch 成功：四訊號齊 → 當晚短路不再探測", calls.fin === 4 && calls.gh.length === 4);
+  chk("dispatch 成功：四訊號齊 → 當晚短路不再探測", calls.fin === 4 && calls.gh.length === 2);
+}
+
+// ---- 同輪合併：分輪落地照舊各發一次；前一個失敗不合併（2026-12-14）----
+// mockNet2：依 dataset 控制是否落地，GitHub 狀態依呼叫序號給
+function mockNet2({ landedSet, ghStatuses = [] }) {
+  const calls = { fin: [], gh: [], hook: [] };
+  const fetchFn = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://api.finmindtrade.com/")) {
+      const ds = new URL(u).searchParams.get("dataset");
+      calls.fin.push(ds);
+      const landed = landedSet.has(ds);
+      return { ok: true, status: 200, async json() { return { status: 200, data: landed ? [{ buy: 1, Volume: 5 }] : [] }; } };
+    }
+    if (u.startsWith("https://api.github.com/")) {
+      const st = ghStatuses.length > calls.gh.length ? ghStatuses[calls.gh.length] : 204;
+      calls.gh.push(u);
+      return { status: st, ok: st < 300 };
+    }
+    if (u.startsWith("https://hook.example/")) { calls.hook.push(JSON.parse(init.body).content); return { ok: true, status: 200 }; }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+  return { calls, fetchFn };
+}
+const DS = { margin: "TaiwanStockMarginPurchaseShortSale", daytrade: "TaiwanStockDayTrading" };
+const isPm = (u) => u.includes("/postmkt/actions/workflows/build.yml/");
+
+{ // margin 先落地、daytrade 下一輪才落地 → postmkt 照舊兩次（第二波補當沖）
+  const kv = mockKV();
+  const landedSet = new Set([DS.margin]);
+  const { calls, fetchFn } = mockNet2({ landedSet });
+  const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
+  await runSentinel(env, TP, fetchFn);
+  chk("分輪：第一輪只 margin 落地 → postmkt 一次、margin 記 dispatched",
+    calls.gh.filter(isPm).length === 1 && kv.m.get(sentinelKey(TP.date, "margin")) === "dispatched"
+    && !kv.m.has(sentinelKey(TP.date, "daytrade")), calls.gh.join(" | "));
+  landedSet.add(DS.daytrade);
+  await runSentinel(env, TP, fetchFn);
+  chk("分輪：下一輪 daytrade 落地 → postmkt 再發一次、記 dispatched（不跨輪合併）",
+    calls.gh.filter(isPm).length === 2 && kv.m.get(sentinelKey(TP.date, "daytrade")) === "dispatched", calls.gh.join(" | "));
+  chk("分輪：第二輪不再探測 margin", calls.fin.filter((d) => d === DS.margin).length === 1, calls.fin.join(","));
+}
+
+{ // 同輪 margin dispatch 失敗、daytrade 同輪落地 → 不合併，daytrade 照常 dispatch 並記 dispatched
+  const kv = mockKV();
+  const { calls, fetchFn } = mockNet2({ landedSet: new Set([DS.margin, DS.daytrade]), ghStatuses: [500, 204] });
+  const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
+  await runSentinel(env, TP, fetchFn);
+  chk("失敗不合併：postmkt 嘗試兩次（第一次 500、第二次 204）", calls.gh.filter(isPm).length === 2, calls.gh.join(" | "));
+  chk("失敗不合併：margin KV 不記、daytrade 記 dispatched",
+    !kv.m.has(sentinelKey(TP.date, "margin")) && kv.m.get(sentinelKey(TP.date, "daytrade")) === "dispatched",
+    [...kv.m.entries()].map((e) => e.join("=")).join(","));
+  chk("失敗不合併：margin 失敗照樣告警", calls.hook.some((t) => t.includes("margin")), calls.hook.join("|"));
 }
 
 { // secret 缺失 + 有通道 → alertJob secret-missing-sentinel（每日一則），不探測、不碰 sentinel KV
@@ -309,6 +367,18 @@ const TP = taipeiParts(new Date("2026-07-14T11:00:00Z"));   // 台北 2026-07-14
   chk("news 無 token：有通道 → 每日一則 secret-missing-news（週末 0）", calls.hook.length === expectHook
     && (expectHook === 0 || calls.hook[0].includes("news")), `${calls.hook.length} dow=${wk}`);
   chk("news 無 token：console.error 留痕", cap.msgs.some((m) => m.includes("secret-missing-news")));
+}
+
+{ // coalesced 的 KV 寫入失敗 → 不中斷本輪：後面訊號照常探測與 dispatch（驗收非阻擋項 6a）
+  const kv = mockKV();
+  const put0 = kv.put.bind(kv);
+  kv.put = async (k, v, o) => { if (v === "coalesced") throw new Error("kv down"); return put0(k, v, o); };
+  const { calls, fetchFn } = mockNet2({ landedSet: new Set(["TaiwanStockInstitutionalInvestorsBuySell", "TaiwanStockShareholding", DS.margin, DS.daytrade]) });
+  const env = { GH_DISPATCH_TOKEN: "T", FINMIND_TOKEN: "F", FLOW_KV: kv, ALERT_WEBHOOK: "https://hook.example/x" };
+  let threw = false;
+  try { await runSentinel(env, TP, fetchFn); } catch (e) { threw = true; }
+  chk("coalesced KV 失敗：不往外拋、四訊號都探測", !threw && calls.fin.length === 4, `threw=${threw} fin=${calls.fin.length}`);
+  chk("coalesced KV 失敗：postmkt 仍 dispatch 一次", calls.gh.filter(isPm).length === 1, calls.gh.join(" | "));
 }
 
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"}  ${pass} 通過 / ${fail} 失敗`);
