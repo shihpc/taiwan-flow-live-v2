@@ -920,7 +920,7 @@ export async function attachFlowLast(env, live) {
 //   讓「盤後法人動態」與「盤後分析」在資料可得後 10 分鐘內更新。
 // 備援（雙觸發機制）：taiwan-flows daily.yml（台北 21:19）與 postmkt build.yml
 //   （21:53）的 GitHub cron 保留不動；兩條管線冪等，多跑無害。postmkt 這班常延到隔天
-//   上午才跑，正好補齊晚間還沒到的借券／空頭餘額／外資持股（見 postmkt build.yml 註解），不是單純重算。
+//   才跑，正好補齊晚間還沒到的借券／空頭餘額／外資持股（見 postmkt build.yml 註解），不是單純重算。
 // 去重：KV `sentinel:<YYYYMMDD>:<signal>`（值 dispatched 或下段的 coalesced）→ 當晚該訊號不再探測；
 //   四個訊號都觸發完，整個哨兵當晚短路（只剩 KV 讀，不打 FinMind）。
 // 同輪合併（2026-12-14 使用者裁定）：同一輪內同一支 repo/workflow 已 dispatch 成功，
