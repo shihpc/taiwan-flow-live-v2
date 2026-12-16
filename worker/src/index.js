@@ -919,9 +919,9 @@ export async function attachFlowLast(env, live) {
 //   單日，最便宜的請求），哪個訊號落地就立刻 workflow_dispatch 對應 repo，
 //   讓「盤後法人動態」與「盤後分析」在資料可得後 10 分鐘內更新。
 // 備援（雙觸發機制）：taiwan-flows daily.yml（台北 21:19）與 postmkt build.yml
-//   （21:53）的 GitHub cron 保留不動；兩條管線冪等，哨兵先觸發後 cron 再跑一次
-//   只是重算相同結果，無害。
-// 去重：KV `sentinel:<YYYYMMDD>:<signal>` = dispatched → 當晚該訊號不再探測；
+//   （21:53）的 GitHub cron 保留不動；兩條管線冪等，多跑無害。postmkt 這班常延到隔天
+//   才跑，正好補齊晚間還沒到的借券／空頭餘額／外資持股（見 postmkt build.yml 註解），不是單純重算。
+// 去重：KV `sentinel:<YYYYMMDD>:<signal>`（值 dispatched 或下段的 coalesced）→ 當晚該訊號不再探測；
 //   四個訊號都觸發完，整個哨兵當晚短路（只剩 KV 讀，不打 FinMind）。
 // 同輪合併（2026-12-14 使用者裁定）：同一輪內同一支 repo/workflow 已 dispatch 成功，
 //   之後落地的訊號不再重發，只寫自己的 KV（值 `coalesced`）——兩訊號同輪落地時下游
@@ -1070,7 +1070,9 @@ export async function runSentinel(env, tp, fetchFn = fetch) {
     try {
       await ghDispatch(env, sig.repo, sig.wf, fetchFn);
       firedThisRound.add(target);
-      await env.FLOW_KV.put(keys[i], "dispatched", { expirationTtl: 172800 });
+      // dispatch 已成功：KV 寫入失敗只 log、不走下面的「dispatch 失敗」告警（下一輪會再發一次，冪等無害）
+      try { await env.FLOW_KV.put(keys[i], "dispatched", { expirationTtl: 172800 }); }
+      catch (e) { console.log(`sentinel dispatched KV ${sig.name}:`, e && e.message); }
       console.log(`sentinel: ${sig.name} 落地 → dispatched ${sig.repo}/${sig.wf}`);
     } catch (e) {
       // dispatch 失敗（token 權限不足等）→ log＋告警後放棄該輪，KV 不記，下輪（5 分後）自動重試。
@@ -1088,7 +1090,7 @@ export async function runSentinel(env, tp, fetchFn = fetch) {
 // 與哨兵不同：新聞週末也收（抓的是日曆日新聞，不分交易日），且採定點制——
 // 每個時點只有新聞 cron 一次醒來，不需 KV 去重。dispatch 失敗會重試 1 次（見
 // ghDispatchWithRetry）；仍失敗才 log，下一小時自然再觸發，且 news repo 保留
-// 22:37 台北 GitHub cron 當備援兜底。
+// 21:37 台北 GitHub cron 當備援兜底。
 const NEWS_REPO = "taiwan-stock-news";
 const NEWS_WF = "build-news.yml";
 export async function dispatchNews(env, fetchFn = fetch, sleepFn = sleep) {
@@ -5103,7 +5105,7 @@ export default {
     const role = scheduledRole(tp, event.cron);
     if (role === "idle") return;   // 哨兵窗口內的非 %5 分鐘：直接省下
     if (role === "news") {
-      // 失敗只 log（22:37 GitHub cron 備援＋下一小時自然重試），不影響既有功能
+      // 失敗只 log（21:37 GitHub cron 備援＋下一小時自然重試），不影響既有功能
       ctx.waitUntil(dispatchNews(env).catch((e) => console.log("news dispatch:", e && e.message)));
       return;
     }
