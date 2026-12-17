@@ -25,7 +25,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 // ---- FinMind ----
 // fetch 逾時（2026-08-09）：frame 班每分鐘一趟，上游一慢就可能讓單班跨越 60 秒與下一班重疊
 // ——那正是 appendSeries 亂序／重複的放大器（storeFrame 另有失敗後 sleep 1500ms 重試一次，
-// 最壞 20 + 1.5 + 20 ≈ 41.5 秒，仍在一分鐘內收斂）。
+// 2026-12-17 改分批後整次截止 SNAP_DEADLINE_MS 25 秒，最壞約 25 + 1.5 + 25 秒，另加 classify 與 KV 讀取，仍在一分鐘內）。
 // AbortSignal.timeout 在 workerd 與 Node 18+ 都有；不存在時退 AbortController + setTimeout，
 // 兩者都沒有（極舊 runtime）則回 undefined＝沿用舊行為（不逾時），絕不因此讓抓取整個失敗。
 export const FIN_FETCH_TIMEOUT_MS = 20000;
@@ -38,12 +38,191 @@ export function timeoutSignal(ms = FIN_FETCH_TIMEOUT_MS) {
   setTimeout(() => ac.abort(new Error(`fetch timeout ${ms}ms`)), ms);
   return ac.signal;
 }
-async function finSnapshot(token) {
-  const r = await fetch(`${FIN_SNAP}?token=${encodeURIComponent(token)}`, { signal: timeoutSignal() });
-  if (!r.ok) throw new Error(`snapshot HTTP ${r.status}`);
+// ---- 即時快照分批抓（2026-12-17；FinMind 依證交所規範：2027-02-01 起每次最多 50 檔、必帶 data_id）----
+// 舊制一次不帶 data_id 抓全市場（約 2,900 列、1 次額度）；2/1 起不再支援，改成依代號清單每 50 檔一批。
+// 代號清單＝SNAP_INDEX_CODES（有成交額的指數列，含 001/101）∪ classify.json 全部代號，約 65 批。
+// - 格式：data_id **重複帶參數**（?data_id=2330&data_id=2317…）。逗號分隔會回 status 200＋0 列（靜默失敗，
+//   2026-12-17 實測），所以一律用 URLSearchParams.append。token 改走 Authorization 標頭、不進網址。
+// - 失敗處理：任一批 HTTP 非 2xx／status≠200（單批先重試一次）或總列數 < SNAP_MIN_ROWS → 整次 throw，
+//   不回殘缺快照（殘缺會讓 frame／mktAmt 靜默少一塊）。⚠ 單一批回 status 200 卻 0 列擋不到（停牌、
+//   下市代號可能整批都沒列，無法和異常區分），只有總列數下限兜底。同代號重複列只留第一筆。
+// - 列順序：三位數指數列排在最前面（照舊制全市場快照的順序：2026-12-17 實測前 90 列全是指數）。
+//   storeFrame 的 `_ts` 取「第一個不是 001/101 的列」，舊制那一列就是指數列；這裡固定順序，
+//   不讓 FinMind 每批內部的排列方式改到 `_ts` 的來源。
+// - 額度：每批算 1 次（實測），一次全市場約 65 次；Sponsor 每小時 6000 次。所以 /live 不再每次自己抓，
+//   改讀 KV 共用快照（見 getSnapshot）；每分鐘 frame 是唯一固定的抓取者（盤中約 3,900 次/時）。
+// - 時間：併發 SNAP_CONCURRENCY（CF 同時開啟連線上限 6）、整次 SNAP_DEADLINE_MS 截止，frame 失敗重試後
+//   最壞 25 + 1.5 + 25 秒仍在一分鐘內。實測（GitHub runner）64 批 5.7 秒、與全市場一次抓逐檔逐值相同。
+// - 與舊制差異：classify 未收錄、也不是指數的代號（2026-12-17 實測 8 檔新 ETF，占成交額 0.006%）
+//   不再進 frame 的 mktAmt；其餘欄位逐值相同。
+export const SNAP_BATCH = 50;
+export const SNAP_CONCURRENCY = 6;
+export const SNAP_DEADLINE_MS = 25000;
+export const SNAP_MIN_ROWS = 1000;
+// 2026-12-17 全市場快照中 total_amount > 0 的三位數指數代號（42 個；027、046–099 無成交額，不抓）。
+// 只影響 frame 的 mktAmt（既有口徑含子指數成交額，見 docs/backlog.md），/live 只用 001/101。
+export const SNAP_INDEX_CODES = [
+  "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012",
+  "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026",
+  "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040",
+  "041", "042", "043", "101",
+];
+// 代號清單：指數在前、其餘依字串排序、去重（純函式）
+export function snapUniverse(classifyMap) {
+  const idx = new Set(SNAP_INDEX_CODES);
+  const rest = Object.keys(classifyMap || {}).map(String).filter((c) => c && !idx.has(c)).sort();
+  return [...SNAP_INDEX_CODES, ...new Set(rest)];
+}
+export function snapChunks(codes, n = SNAP_BATCH) {
+  const out = [];
+  for (let i = 0; i < codes.length; i += n) out.push(codes.slice(i, i + n));
+  return out;
+}
+export function snapUrl(codes) {
+  const p = new URLSearchParams();
+  for (const c of codes) p.append("data_id", c);
+  return `${FIN_SNAP}?${p.toString()}`;
+}
+async function finSnapChunk(token, codes, deadline, fetchFn, now) {
+  const left = deadline - now();
+  if (left <= 0) throw new Error("snapshot 分批逾時");
+  const r = await fetchFn(snapUrl(codes), { headers: { Authorization: `Bearer ${token}` },
+    signal: timeoutSignal(Math.min(FIN_FETCH_TIMEOUT_MS, left)) });
+  if (!r.ok) {
+    try { if (r.body && typeof r.body.cancel === "function") await r.body.cancel(); } catch (e) { /* 釋放連線，失敗無妨 */ }
+    throw new Error(`snapshot HTTP ${r.status}`);
+  }
   const j = await r.json();
   if (j.status !== 200) throw new Error(`snapshot: ${j.msg}`);
   return j.data || [];
+}
+// opts：{ fetchFn, now, concurrency, deadlineMs, minRows } 供測試注入
+export async function finSnapshotBatched(token, codes, opts = {}) {
+  const fetchFn = opts.fetchFn || ((u, i) => fetch(u, i));
+  const now = opts.now || Date.now;
+  const chunks = snapChunks(codes);
+  const deadline = now() + (opts.deadlineMs != null ? opts.deadlineMs : SNAP_DEADLINE_MS);
+  const results = new Array(chunks.length);
+  let next = 0, failed = null;
+  const worker = async () => {
+    while (!failed && next < chunks.length) {
+      const i = next++;
+      try {
+        try { results[i] = await finSnapChunk(token, chunks[i], deadline, fetchFn, now); }
+        catch (e) { results[i] = await finSnapChunk(token, chunks[i], deadline, fetchFn, now); }   // 單批重試一次
+      } catch (e) { failed = failed || e; }
+    }
+  };
+  const n = Math.max(1, Math.min(opts.concurrency || SNAP_CONCURRENCY, chunks.length));
+  await Promise.all(Array.from({ length: n }, worker));
+  if (failed) throw failed;
+  const seen = new Set();
+  const idxRows = [], rest = [];
+  for (const part of results) for (const r of part || []) {
+    const c = String(r && r.stock_id || "");
+    if (!c || seen.has(c)) continue;
+    seen.add(c);
+    (/^\d{3}$/.test(c) ? idxRows : rest).push(r);   // 指數列在前（見上方「列順序」）
+  }
+  const rows = idxRows.concat(rest);
+  const minRows = opts.minRows != null ? opts.minRows : SNAP_MIN_ROWS;
+  if (rows.length < minRows) throw new Error(`snapshot 列數過少（${rows.length} < ${minRows}）`);
+  return rows;
+}
+
+// ---- KV 共用快照（2026-12-17）----
+// 分批後一次全市場約 65 次額度，/live 若照舊每 15 秒重建就自己抓，一小時會用掉上萬次。改成：
+// - frame（每分鐘 cron）一律抓新的並寫 KV `snap:raw`（精簡成欄位陣列，TTL 1 天）。
+// - /live、flowLast、/livediag 先讀 KV：盤中（台北週一至五 09:00–13:35，frame 有在跑）
+//   不超過 SNAP_MAX_AGE_TRADING_MS 就沿用，其餘時段不超過 SNAP_MAX_AGE_OFF_MS；太舊才自己抓並寫回。
+//   盤中門檻 150 秒＝frame 間隔 60 秒＋抓取約 6 秒＋KV 邊緣快取最多 60 秒的餘裕。
+// - 同一 isolate 內同時只會有一份在抓（snapInflight），後到者共用。
+// - /livediag 帶 write:false：要抓也不寫 KV（維持唯讀）；但若同時有 frame／/live 共用同一輪，照寫。
+// - flowLast（13:25–13:40）與 frame 同一班並行：兩者都先讀 KV，flowLast 通常沿用上一分鐘 frame 寫的
+//   快照（落後約 60 秒）；13:36 起 frame 不抓，用 13:35 那份（已是收盤值）。
+// 代價：/live 盤中資料最多約落後 1–2.5 分鐘（原本約 15–30 秒）；這是每小時 6000 次額度下的取捨。
+export const SNAP_KV_KEY = "snap:raw";
+export const SNAP_KV_TTL = 86400;
+export const SNAP_MAX_AGE_TRADING_MS = 150 * 1000;
+export const SNAP_MAX_AGE_OFF_MS = 600 * 1000;
+export const SNAP_COLS = ["stock_id", "date", "close", "change_rate", "change_price", "total_amount",
+  "total_volume", "buy_volume", "sell_volume"];
+export function snapPack(rows, gen) {
+  return { v: 1, gen, cols: SNAP_COLS,
+    rows: rows.map((r) => SNAP_COLS.map((k) => (r[k] === undefined ? null : r[k]))) };
+}
+export function snapUnpack(rec) {
+  if (!rec || rec.v !== 1 || !Array.isArray(rec.cols) || !Array.isArray(rec.rows) || !Number.isFinite(rec.gen)) return null;
+  const cols = rec.cols;
+  return rec.rows.map((a) => { const o = {}; cols.forEach((k, i) => { o[k] = a[i]; }); return o; });
+}
+export function snapMaxAge(tp) {
+  const m = tp.hour * 60 + tp.minute;
+  return tp.dow >= 1 && tp.dow <= 5 && m >= 9 * 60 && m <= 13 * 60 + 35
+    ? SNAP_MAX_AGE_TRADING_MS : SNAP_MAX_AGE_OFF_MS;
+}
+// 代號清單：classify.json（cf 快取一天）；讀不到時退用 KV 上一份快照的代號（再不行才 throw）
+async function snapCodes(env, prevRec) {
+  try {
+    const cl = await fetchJSON(`${env.DATA_BASE}/classify.json`, 86400);
+    const codes = snapUniverse(cl && cl.map);
+    if (codes.length > SNAP_INDEX_CODES.length) return codes;
+  } catch (e) { console.log("snapshot 代號清單: classify 讀取失敗，改用 KV 上一份快照的代號"); }
+  const prev = prevRec && Array.isArray(prevRec.rows) ? prevRec.rows.map((a) => String(a[0] || "")).filter(Boolean) : [];
+  if (prev.length) return [...new Set([...SNAP_INDEX_CODES, ...prev])];
+  throw new Error("snapshot 代號清單取不到（classify 與 KV 備援皆無）");
+}
+let snapInflight = null;
+let snapInflightWrite = false;   // 抓取中只要有任一呼叫者要寫 KV（frame、/live），抓完就寫
+const snapStats = { fetches: 0, fetchFails: 0, kvHits: 0, coalesced: 0, lastFetchMs: null, lastRows: null };
+export function snapshotStats() { return { ...snapStats, inflight: !!snapInflight }; }
+export function _resetSnapshot() {   // 測試用
+  snapInflight = null; snapInflightWrite = false;
+  for (const k of Object.keys(snapStats)) snapStats[k] = (k === "lastFetchMs" || k === "lastRows") ? null : 0;
+}
+// 回傳 { rows, src: "kv"|"fresh", gen }。opts：{ fresh, write, now, fetchFn }
+export async function getSnapshot(env, opts = {}) {
+  const now = opts.now || Date.now;
+  if (snapInflight) { snapStats.coalesced += 1; if (opts.write !== false) snapInflightWrite = true; return snapInflight; }
+  const token = env.FINMIND_TOKEN;
+  if (!token) throw new Error("缺少 FINMIND_TOKEN（wrangler secret put FINMIND_TOKEN）");
+  let rec = null;
+  if (env.FLOW_KV) {
+    try { rec = await env.FLOW_KV.get(SNAP_KV_KEY, "json"); } catch (e) { rec = null; }
+  }
+  if (!opts.fresh && rec && Number.isFinite(rec.gen)) {
+    const age = now() - rec.gen;
+    if (age >= 0 && age <= snapMaxAge(taipeiParts(new Date(now())))) {
+      const rows = snapUnpack(rec);
+      if (rows && rows.length) { snapStats.kvHits += 1; return { rows, src: "kv", gen: rec.gen }; }
+    }
+  }
+  if (snapInflight) { snapStats.coalesced += 1; if (opts.write !== false) snapInflightWrite = true; return snapInflight; }   // 讀 KV 期間別人已開抓
+  snapInflightWrite = opts.write !== false;
+  snapInflight = (async () => {
+    const t0 = now();
+    snapStats.fetches += 1;
+    try {
+      const codes = await snapCodes(env, rec);
+      // env.SNAP_MIN_ROWS 只給離線測試用（mock 快照只有幾列）；生產未設＝SNAP_MIN_ROWS
+      const minRows = env.SNAP_MIN_ROWS != null && Number.isFinite(Number(env.SNAP_MIN_ROWS)) ? Number(env.SNAP_MIN_ROWS) : undefined;
+      const rows = await finSnapshotBatched(token, codes, { fetchFn: opts.fetchFn, now, minRows });
+      const gen = now();
+      snapStats.lastFetchMs = gen - t0; snapStats.lastRows = rows.length;
+      if (snapInflightWrite && env.FLOW_KV) {
+        try { await env.FLOW_KV.put(SNAP_KV_KEY, JSON.stringify(snapPack(rows, gen)), { expirationTtl: SNAP_KV_TTL }); }
+        catch (e) { console.log("snapshot KV 寫入失敗:", e && e.name); }   // 不影響本次結果
+      }
+      return { rows, src: "fresh", gen };
+    } catch (e) {
+      snapStats.fetchFails += 1;
+      throw e;
+    } finally {
+      snapInflight = null;
+      snapInflightWrite = false;
+    }
+  })();
+  return snapInflight;
 }
 async function finPriceLimit(token, date) {
   // 當日漲跌停價，依 date 快取一小時（同一天不重抓）
@@ -117,7 +296,7 @@ async function buildLive(env) {
 
   const [classifyJson, rows] = await Promise.all([
     fetchJSON(`${base}/classify.json`, 86400),   // 分類表：快取一天
-    finSnapshot(token),                           // 即時快照：每次都抓
+    getSnapshot(env).then((s) => s.rows),         // 即時快照：KV 共用快照，太舊才自己分批抓
   ]);
   const cl = classifyJson.map;
 
@@ -392,7 +571,13 @@ export function diagThrottle(now, tpDate, st = diagQuota, gap = DIAG_MIN_GAP_MS,
 //   replayFrame 回傳前抽出改掛頂層 src_ts/stale。expirationTtl 2 天自動清理。
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function storeFrame(env, scheduledTime, opts = {}) {
-  const snap = opts.snapFn || (() => finSnapshot(env.FINMIND_TOKEN));
+  // 收盤後（>13:35）先擋：快照不再變化，也省下每批約 65 次的 FinMind 額度（分批制起在抓之前判斷）
+  if (!opts.force) {
+    const tp0 = taipeiParts(new Date(scheduledTime || Date.now()));
+    if (tp0.hour * 60 + tp0.minute > 13 * 60 + 35) return { skipped: true, reason: "盤後（>13:35）不落格" };
+  }
+  // frame 一律抓新的（並寫 KV 共用快照供 /live 沿用）
+  const snap = opts.snapFn || (async () => (await getSnapshot(env, { fresh: true })).rows);
   let rows;
   try { rows = await snap(); }
   catch (e) {
@@ -5356,20 +5541,24 @@ export default {
     }
     if (url.pathname === "/livediag") {  // 唯讀時戳診斷（C 案量測管道；見 tsDiag 上方註解）
       // 三個「不侵入」的性質：① 不寫 KV ② 不碰 caches.default（`/live` 的 cf 快取 key 是
-      // `/live`，本路徑另開 path 且回 no-store，兩邊互不污染，也拿得到未快取的即時快照
-      // ——finSnapshot 本身沒掛 cf 快取）③ 不改 `/live` 任何既有欄位。
+      // `/live`，本路徑另開 path 且回 no-store，兩邊互不污染）③ 不改 `/live` 任何既有欄位。
+      // 快照來源與 /live 相同（KV 共用快照，見 getSnapshot），不再另抓未快取的全市場快照（省額度）。
       // 節流：見 diagThrottle 上方註解（in-isolate、非 KV，殘留風險已記載）。
       const th = diagThrottle(Date.now(), taipeiParts().date);
       if (!th.ok) return json({ error: "診斷路徑節流中", ...th }, { "Cache-Control": "no-store" });
       try {
         const token = env.FINMIND_TOKEN;
         if (!token) throw new Error("缺少 FINMIND_TOKEN（wrangler secret put FINMIND_TOKEN）");
-        const [classifyJson, rows] = await Promise.all([
+        // 2026-12-17 起與 /live 同一份來源：KV 共用快照（太舊才分批抓，write:false＝抓了也不寫 KV）
+        const [classifyJson, snap] = await Promise.all([
           fetchJSON(`${env.DATA_BASE}/classify.json`, 86400),
-          finSnapshot(token),
+          getSnapshot(env, { write: false }),
         ]);
         // swr：/live SWR in-flight 去重的 isolate 級計數（見 serveLive 上方註解）
-        return json({ ...tsDiag(classifyJson.map, rows), swr: liveSwrStats() }, { "Cache-Control": "no-store" });
+        // snap：本次快照來源（kv／fresh）與年齡，以及分批抓取的 isolate 級計數
+        return json({ ...tsDiag(classifyJson.map, snap.rows), swr: liveSwrStats(),
+          snap: { src: snap.src, age_s: Math.round((Date.now() - snap.gen) / 1000), ...snapshotStats() } },
+          { "Cache-Control": "no-store" });
       } catch (e) {
         return json({ error: String(e && e.message || e), swr: liveSwrStats() }, { "Cache-Control": "no-store" });
       }

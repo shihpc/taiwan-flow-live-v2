@@ -122,6 +122,10 @@ postmkt `.github/workflows/revenue.yml`（月營收 Beat／Miss，規格 `postmk
 - 待補：`/jobs` 的 revenue `fired` 紀錄（雲端 session 連不到 workers.dev，請使用者開啟）；台北 12 日起 `out-of-window` 與 GH schedule 被守門擋下的首次實證要等 12/12；
   初版（`preliminary:true`）首次實證要等 2027-01-01。
 
+### 6.4c 同分撞點與改動前對跑（2026-12-10；2026-12-17 由 CLAUDE.md 移來）
+
+**同分撞點（2026-12-10，一次性腳本不進 repo）**：toml 23 條逐分鐘展開 UTC 2026-12-01～2027-11-30（525,600 分，dow 依 Quartz 1＝週日～7＝週六），新 cron 觸發 365 次、與其餘 22 條同分 **0** 次（UTC 23 時既有分鐘＝:07／:47、5 的倍數、:10）；腳本自我檢驗 `10 23 * * 2-6`×`*/5 23 * * *` 一週撞點＝5（與既有記載相符）。**對跑**（`git show origin/main:worker/src/index.js` 改動前版本）：其餘 22 條 cron 的 `dispatchRoleForCron`／`backupPipelineForCron` 44 組、`scheduledRole` 一年逐分鐘 11,563,200 組、其餘 7 條 pipeline 設定逐字、`runBackup`（7 條 × 52 天 × 4 時點 × 產物 4 態 × KV 4 態 × dry × token，93,184 組）**差異皆 0**。
+
 ### 6.5 已知限制
 
 見 CLAUDE.md「已知限制／坑」第 8 條（12 日後不更正、月初家數少、週末 dispatch 失敗不告警、無整月沒產出告警、手動 dry=0 冷卻後會 recheck）。

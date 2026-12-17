@@ -188,7 +188,7 @@ const row = (code, date, extra = {}) => ({ stock_id: code, date, close: 100, tot
     match: async (k) => store.get(String(k.url)) || null,
     put: async (k, v) => { store.set(String(k.url), v); },
   } };
-  const env = { FINMIND_TOKEN: "x", DATA_BASE: "https://example.invalid/data", LIVE_TTL: 15,
+  const env = { FINMIND_TOKEN: "x", SNAP_MIN_ROWS: 1, DATA_BASE: "https://example.invalid/data", LIVE_TTL: 15,
     FLOW_KV: { get: async () => null, put: async () => {} } };
   const ctx = { waitUntil: () => {} };
   const call = async (p) => (await worker.fetch(new Request(`https://w.invalid${p}`), env, ctx)).json();
@@ -250,7 +250,7 @@ const row = (code, date, extra = {}) => ({ stock_id: code, date, close: 100, tot
     return new Response(JSON.stringify({ map: CL }));
   };
   let puts = 0;
-  const env = { FINMIND_TOKEN: "x", DATA_BASE: "https://example.invalid/data",
+  const env = { FINMIND_TOKEN: "x", SNAP_MIN_ROWS: 1, DATA_BASE: "https://example.invalid/data",
     FLOW_KV: { get: async () => null, put: async (...a) => { puts += 1; return a; } } };
   const fresh = (await import(`../src/index.js?isolate=readonly-${Date.now()}`)).default;
   const res = await (await fresh.fetch(new Request("https://w.invalid/livediag"), env,
