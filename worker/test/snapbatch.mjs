@@ -244,7 +244,62 @@ const origLog = console.log;
   try { await getSnapshot({ FLOW_KV: mockKV() }, { now: () => T0 }); } catch (e) { err = e.message; }
   chk("缺 FINMIND_TOKEN → throw", /缺少 FINMIND_TOKEN/.test(String(err)), String(err));
 }
+{
+  _resetSnapshot();
+  const kv = mockKV();
+  const f = fakeFin({ delay: 20 });
+  const env = envWith(kv, f);
+  // /livediag（write:false）先開抓、frame（fresh、要寫）中途加入 → 照寫 KV
+  const [a, b] = await Promise.all([getSnapshot(env, { write: false, now: () => T0 }),
+    (async () => { await sleep(5); return getSnapshot(env, { fresh: true, now: () => T0 }); })()]);
+  chk("write:false 先開抓、要寫的呼叫者中途加入 → 照寫 KV", f.calls.length === 1 && a === b
+    && kv.ops.includes(`put ${SNAP_KV_KEY}`), kv.ops.join(","));
+  // 下一輪只有 write:false → 不寫（旗標已重設）
+  const kv2 = mockKV();
+  const env2 = envWith(kv2, fakeFin());
+  await getSnapshot(env2, { write: false, now: () => T0 });
+  chk("上一輪的寫入旗標不會殘留到下一輪", !kv2.ops.some((o) => o.startsWith("put")), kv2.ops.join(","));
+}
+{
+  _resetSnapshot();
+  const kv = mockKV();
+  let n = 0;
+  const bad = fakeFin({ hook: () => { n++; return n <= 2 ? new Response("x", { status: 500 }) : null; } });
+  console.log = () => {};
+  const env = envWith(kv, bad);
+  let err = null;
+  try { await getSnapshot(env, { now: () => T0 }); } catch (e) { err = e.message; }
+  const s = await getSnapshot(env, { now: () => T0 });
+  console.log = origLog;
+  chk("一輪失敗後 inflight 清掉，下一個請求重新抓且成功", /HTTP 500/.test(String(err)) && s.src === "fresh"
+    && s.rows.length === 44, `${err}/${s.src}`);
+}
 globalThis.fetch = origFetch;
+
+// ---- 5b. 列順序：三位數指數列一律在前（storeFrame 的 _ts 取第一個非 001/101 列）----
+{
+  // 第一批回應刻意把個股排在指數前面
+  const f = fakeFin({ hook: (codes) => {
+    const rows = codes.map((c) => row(c));
+    rows.reverse();
+    return new Response(JSON.stringify({ status: 200, data: rows }));
+  } });
+  const codes = snapUniverse({ "2330": {}, "1101": {}, "00878": {} });
+  const rows = await finSnapshotBatched("tok", codes, { fetchFn: f.fetchFn, minRows: 1 });
+  const firstNonIdx = rows.findIndex((r) => !/^\d{3}$/.test(r.stock_id));
+  chk("指數列全在個股之前", firstNonIdx === 42 && rows.slice(0, 42).every((r) => /^\d{3}$/.test(r.stock_id)),
+    rows.slice(40, 45).map((r) => r.stock_id).join(","));
+  const firstForTs = rows.find((r) => r.stock_id !== "001" && r.stock_id !== "101");
+  chk("storeFrame 取 _ts 的那一列是指數列", /^\d{3}$/.test(firstForTs.stock_id), firstForTs.stock_id);
+}
+{
+  // 非 2xx 時先 cancel body
+  let canceled = 0;
+  const f = fakeFin({ hook: () => new Response(new ReadableStream({ start() {}, cancel() { canceled++; } }), { status: 402 }) });
+  let err = null;
+  try { await finSnapshotBatched("tok", ["2330"], { fetchFn: f.fetchFn, minRows: 1 }); } catch (e) { err = e.message; }
+  chk("非 2xx 回應會先釋放 body 再 throw", /HTTP 402/.test(String(err)) && canceled >= 1, `${err}/${canceled}`);
+}
 
 // ---- 6. storeFrame：盤後在抓之前就跳過（省額度）----
 {

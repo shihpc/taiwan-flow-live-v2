@@ -25,7 +25,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 // ---- FinMind ----
 // fetch 逾時（2026-08-09）：frame 班每分鐘一趟，上游一慢就可能讓單班跨越 60 秒與下一班重疊
 // ——那正是 appendSeries 亂序／重複的放大器（storeFrame 另有失敗後 sleep 1500ms 重試一次，
-// 最壞 20 + 1.5 + 20 ≈ 41.5 秒，仍在一分鐘內收斂）。
+// 2026-12-17 改分批後整次截止 SNAP_DEADLINE_MS 25 秒，最壞約 25 + 1.5 + 25 秒，另加 classify 與 KV 讀取，仍在一分鐘內）。
 // AbortSignal.timeout 在 workerd 與 Node 18+ 都有；不存在時退 AbortController + setTimeout，
 // 兩者都沒有（極舊 runtime）則回 undefined＝沿用舊行為（不逾時），絕不因此讓抓取整個失敗。
 export const FIN_FETCH_TIMEOUT_MS = 20000;
@@ -43,8 +43,12 @@ export function timeoutSignal(ms = FIN_FETCH_TIMEOUT_MS) {
 // 代號清單＝SNAP_INDEX_CODES（有成交額的指數列，含 001/101）∪ classify.json 全部代號，約 65 批。
 // - 格式：data_id **重複帶參數**（?data_id=2330&data_id=2317…）。逗號分隔會回 status 200＋0 列（靜默失敗，
 //   2026-12-17 實測），所以一律用 URLSearchParams.append。token 改走 Authorization 標頭、不進網址。
-// - 全有或全無：任一批 HTTP 非 2xx／status≠200（單批先重試一次）或總列數 < SNAP_MIN_ROWS → 整次 throw，
-//   不回殘缺快照（殘缺會讓 frame／mktAmt 靜默少一塊）。同代號重複列只留第一筆。
+// - 失敗處理：任一批 HTTP 非 2xx／status≠200（單批先重試一次）或總列數 < SNAP_MIN_ROWS → 整次 throw，
+//   不回殘缺快照（殘缺會讓 frame／mktAmt 靜默少一塊）。⚠ 單一批回 status 200 卻 0 列擋不到（停牌、
+//   下市代號可能整批都沒列，無法和異常區分），只有總列數下限兜底。同代號重複列只留第一筆。
+// - 列順序：三位數指數列排在最前面（照舊制全市場快照的順序：2026-12-17 實測前 90 列全是指數）。
+//   storeFrame 的 `_ts` 取「第一個不是 001/101 的列」，舊制那一列就是指數列；這裡固定順序，
+//   不讓 FinMind 每批內部的排列方式改到 `_ts` 的來源。
 // - 額度：每批算 1 次（實測），一次全市場約 65 次；Sponsor 每小時 6000 次。所以 /live 不再每次自己抓，
 //   改讀 KV 共用快照（見 getSnapshot）；每分鐘 frame 是唯一固定的抓取者（盤中約 3,900 次/時）。
 // - 時間：併發 SNAP_CONCURRENCY（CF 同時開啟連線上限 6）、整次 SNAP_DEADLINE_MS 截止，frame 失敗重試後
@@ -84,7 +88,10 @@ async function finSnapChunk(token, codes, deadline, fetchFn, now) {
   if (left <= 0) throw new Error("snapshot 分批逾時");
   const r = await fetchFn(snapUrl(codes), { headers: { Authorization: `Bearer ${token}` },
     signal: timeoutSignal(Math.min(FIN_FETCH_TIMEOUT_MS, left)) });
-  if (!r.ok) throw new Error(`snapshot HTTP ${r.status}`);
+  if (!r.ok) {
+    try { if (r.body && typeof r.body.cancel === "function") await r.body.cancel(); } catch (e) { /* 釋放連線，失敗無妨 */ }
+    throw new Error(`snapshot HTTP ${r.status}`);
+  }
   const j = await r.json();
   if (j.status !== 200) throw new Error(`snapshot: ${j.msg}`);
   return j.data || [];
@@ -110,12 +117,14 @@ export async function finSnapshotBatched(token, codes, opts = {}) {
   await Promise.all(Array.from({ length: n }, worker));
   if (failed) throw failed;
   const seen = new Set();
-  const rows = [];
+  const idxRows = [], rest = [];
   for (const part of results) for (const r of part || []) {
     const c = String(r && r.stock_id || "");
     if (!c || seen.has(c)) continue;
-    seen.add(c); rows.push(r);
+    seen.add(c);
+    (/^\d{3}$/.test(c) ? idxRows : rest).push(r);   // 指數列在前（見上方「列順序」）
   }
+  const rows = idxRows.concat(rest);
   const minRows = opts.minRows != null ? opts.minRows : SNAP_MIN_ROWS;
   if (rows.length < minRows) throw new Error(`snapshot 列數過少（${rows.length} < ${minRows}）`);
   return rows;
@@ -128,7 +137,9 @@ export async function finSnapshotBatched(token, codes, opts = {}) {
 //   不超過 SNAP_MAX_AGE_TRADING_MS 就沿用，其餘時段不超過 SNAP_MAX_AGE_OFF_MS；太舊才自己抓並寫回。
 //   盤中門檻 150 秒＝frame 間隔 60 秒＋抓取約 6 秒＋KV 邊緣快取最多 60 秒的餘裕。
 // - 同一 isolate 內同時只會有一份在抓（snapInflight），後到者共用。
-// - /livediag 帶 write:false：要抓也不寫 KV（維持唯讀）。
+// - /livediag 帶 write:false：要抓也不寫 KV（維持唯讀）；但若同時有 frame／/live 共用同一輪，照寫。
+// - flowLast（13:25–13:40）與 frame 同一班並行：兩者都先讀 KV，flowLast 通常沿用上一分鐘 frame 寫的
+//   快照（落後約 60 秒）；13:36 起 frame 不抓，用 13:35 那份（已是收盤值）。
 // 代價：/live 盤中資料最多約落後 1–2.5 分鐘（原本約 15–30 秒）；這是每小時 6000 次額度下的取捨。
 export const SNAP_KV_KEY = "snap:raw";
 export const SNAP_KV_TTL = 86400;
@@ -162,16 +173,17 @@ async function snapCodes(env, prevRec) {
   throw new Error("snapshot 代號清單取不到（classify 與 KV 備援皆無）");
 }
 let snapInflight = null;
+let snapInflightWrite = false;   // 抓取中只要有任一呼叫者要寫 KV（frame、/live），抓完就寫
 const snapStats = { fetches: 0, fetchFails: 0, kvHits: 0, coalesced: 0, lastFetchMs: null, lastRows: null };
 export function snapshotStats() { return { ...snapStats, inflight: !!snapInflight }; }
 export function _resetSnapshot() {   // 測試用
-  snapInflight = null;
+  snapInflight = null; snapInflightWrite = false;
   for (const k of Object.keys(snapStats)) snapStats[k] = (k === "lastFetchMs" || k === "lastRows") ? null : 0;
 }
 // 回傳 { rows, src: "kv"|"fresh", gen }。opts：{ fresh, write, now, fetchFn }
 export async function getSnapshot(env, opts = {}) {
   const now = opts.now || Date.now;
-  if (snapInflight) { snapStats.coalesced += 1; return snapInflight; }
+  if (snapInflight) { snapStats.coalesced += 1; if (opts.write !== false) snapInflightWrite = true; return snapInflight; }
   const token = env.FINMIND_TOKEN;
   if (!token) throw new Error("缺少 FINMIND_TOKEN（wrangler secret put FINMIND_TOKEN）");
   let rec = null;
@@ -185,7 +197,8 @@ export async function getSnapshot(env, opts = {}) {
       if (rows && rows.length) { snapStats.kvHits += 1; return { rows, src: "kv", gen: rec.gen }; }
     }
   }
-  if (snapInflight) { snapStats.coalesced += 1; return snapInflight; }   // 讀 KV 期間別人已開抓
+  if (snapInflight) { snapStats.coalesced += 1; if (opts.write !== false) snapInflightWrite = true; return snapInflight; }   // 讀 KV 期間別人已開抓
+  snapInflightWrite = opts.write !== false;
   snapInflight = (async () => {
     const t0 = now();
     snapStats.fetches += 1;
@@ -196,7 +209,7 @@ export async function getSnapshot(env, opts = {}) {
       const rows = await finSnapshotBatched(token, codes, { fetchFn: opts.fetchFn, now, minRows });
       const gen = now();
       snapStats.lastFetchMs = gen - t0; snapStats.lastRows = rows.length;
-      if (opts.write !== false && env.FLOW_KV) {
+      if (snapInflightWrite && env.FLOW_KV) {
         try { await env.FLOW_KV.put(SNAP_KV_KEY, JSON.stringify(snapPack(rows, gen)), { expirationTtl: SNAP_KV_TTL }); }
         catch (e) { console.log("snapshot KV 寫入失敗:", e && e.name); }   // 不影響本次結果
       }
@@ -206,6 +219,7 @@ export async function getSnapshot(env, opts = {}) {
       throw e;
     } finally {
       snapInflight = null;
+      snapInflightWrite = false;
     }
   })();
   return snapInflight;

@@ -21,6 +21,7 @@ chain_daily 近日重抓——baseline run 46073586330 的 log 有「近日重�
 
 ## 待處理
 - **frame 的全市場成交額含子指數**（2026-12-17 分批快照時發現，既有行為、未改）：`storeFrame` 的 `mktAmt`（存進 `series:<date>` 的 `amt`）把 001/101 以外的指數列成交額也加進去，2026-12-17 實測個股合計 8,726 億、其他指數列合計 16,827 億，序列值約為真實大盤的 3 倍。分批後刻意沿用（`SNAP_INDEX_CODES` 42 個有成交額的指數照抓）以免序列口徑跳動；要修正得先查前端與下游怎麼用這個值。另：classify 未收錄的代號（當天 8 檔新 ETF，占 0.006%）分批後不再計入。
+- **即時快照額度的邊角**（2026-12-17 分批快照時記下）：①平日國定假日 frame 不跑，若有人一直開著 `/live`，每 150 秒自抓一輪（每小時約 1,560 次），沒有「休市不抓」或失敗後冷卻；②FinMind 回 402（額度用完）時每次請求都會再試，沒有負向快取。目前影響小，額度吃緊時再處理。
 - **哨兵 KV 寫入持續失敗時沒有告警**（2026-12-15 登錄，taiwan-flow-live-v2#40 驗收建議）：dispatch 成功後寫 `sentinel:` 鍵失敗現在只 log，下一輪會再 dispatch（冪等無害）。若是 KV 每日寫入額度用完，整晚每 5 分重發一次且無告警。可考慮另設一則不依賴 KV 去重的提醒。
 - `README.md`「目前功能（7 個頁籤）」早已過時（仍列晨報、主動ETF，未列即時一覽；2026-12-13 移除摘要分析時發現，未改）。
 - summary 停用後的殘留（2026-12-11）：`runSummaryDispatch`／`summaryReady`／`/sumcheck` 端點仍保留未刪；`fxCardSummaryLongform` 經 `FX_LONGFORM_CARD` 路徑每晚仍會執行、抓一次 404 的 summary 檔後安全 skip（記 `longform:"no-card"`、不告警）；am 窗 `holidaySkip` 仍為已停用步驟讀一次行事曆；多處註解（index.js 約 :2125／:2222／:5011、wrangler.toml、cards.yml、`docs/holiday-calendar.md`）仍描述 summary 運作，`SUMMARY_DISABLED` 改回 false 即復活；確定不再恢復時可整段移除（連同 `test/summary.mjs` 1)–8) 段的 `summaryForce`）。`test/holidays2.mjs` B 段與 94c5773 的對跑在完整歷史下本來就有 30 項不符（CI 淺 clone 略過），停用後增為 90 項；`test/adminkey.mjs` 對跑段同樣由 1 項增為 11 項（`/sumcheck` 回 disabled、`/health` 少抓 summary 檔）。差額皆為 summary 相關。
