@@ -110,7 +110,7 @@ def _lastweek() -> dict:
 
 def build_live() -> dict:
     cl = _classify()
-    rows = fin.snapshot_all()
+    rows = fin.snapshot_batched(["001", "101", *cl.keys()])  # 只用得到已分類個股＋兩個指數
     ts = None
     idxrow = {}
     items = []

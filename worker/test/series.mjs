@@ -267,8 +267,9 @@ const dupTs = (arr) => arr.length - new Set(arr.map((p) => p.t)).size;
   chk("timeoutSignal 逾時後 aborted", sig.aborted === true);
   const src = await (await import("node:fs/promises")).readFile(
     new URL("../src/index.js", import.meta.url), "utf-8");
-  chk("finSnapshot 的 fetch 有帶 signal",
-    /FIN_SNAP\}\?token=\$\{encodeURIComponent\(token\)\}`, \{ signal: timeoutSignal\(\) \}\)/.test(src));
+  // 2026-12-17 改分批：每批 fetch 帶 signal（逾時取 20 秒與整次截止剩餘時間的較小者）；行為面另由 test/snapbatch.mjs 驗
+  chk("分批快照每批 fetch 有帶 signal",
+    /fetchFn\(snapUrl\(codes\), \{ headers: \{ Authorization: `Bearer \$\{token\}` \},\s*signal: timeoutSignal\(Math\.min\(FIN_FETCH_TIMEOUT_MS, left\)\) \}\)/.test(src));
   chk("storeFrame 失敗重試路徑仍在（snap 失敗 → sleep 後再試一次）",
     /catch \(e\) \{[\s\S]{0,200}await sleep\(opts\.retryMs != null \? opts\.retryMs : 1500\);\s*rows = await snap\(\);/.test(src));
 }

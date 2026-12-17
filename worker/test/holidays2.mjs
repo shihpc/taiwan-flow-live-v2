@@ -62,6 +62,8 @@ function makeFetch(calMode, dateISO, calls, products = {}) {
       if (calMode === "bad") return new Response("{not json", { status: 200 });
       return new Response(REAL_CAL, { status: 200 });
     }
+    // 2026-12-17 分批快照：frame 依 classify.json 組代號清單（mock 給兩檔即可）
+    if (url.includes("/classify.json")) return Response.json({ map: { "2330": { t: "twse" }, "2317": { t: "twse" } } });
     if (url.includes("taiwan_stock_tick_snapshot")) {
       const ts = `${dateISO} 10:00:00`;
       return Response.json({ status: 200, data: [
@@ -76,7 +78,7 @@ function makeFetch(calMode, dateISO, calls, products = {}) {
     return new Response("nf", { status: 404 });
   };
 }
-const ENV = (kv) => ({ FLOW_KV: kv, FINMIND_TOKEN: "tok-test", GH_DISPATCH_TOKEN: "gh-test",
+const ENV = (kv) => ({ FLOW_KV: kv, FINMIND_TOKEN: "tok-test", SNAP_MIN_ROWS: 1, GH_DISPATCH_TOKEN: "gh-test",
   ALERT_WEBHOOK: "https://hooks.example/x", LINE_TOKEN: "lt", LINE_USER_ID: "U1", DATA_BASE });
 const tpeMs = (s) => Date.parse(`${s}:00+08:00`);   // "2026-09-25T10:00"
 const norm = (u) => u.replace(/([?&])(_|d)=\d+/g, "$1$2=*");

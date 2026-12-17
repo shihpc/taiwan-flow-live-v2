@@ -59,6 +59,10 @@ async function run(mod, { path, headers = {}, env: envOver = {}, method = "GET" 
     calls.push(norm(s));
     if (s.includes("/dispatches")) return new Response(null, { status: 204 });
     if (s.includes("hooks.example") || s.includes("api.line.me")) return new Response("ok", { status: 200 });
+    // 2026-12-17 分批快照：/snap 依 classify.json 組代號清單、列數下限由 env.SNAP_MIN_ROWS 放寬
+    if (s.includes("/classify.json")) return new Response(JSON.stringify({ map: { "2330": { t: "twse" } } }));
+    if (s.includes("taiwan_stock_tick_snapshot")) return new Response(JSON.stringify({ status: 200,
+      data: [{ stock_id: "2330", date: "2026-09-04 10:00:00", close: 1000, total_amount: 1e9 }] }));
     if (s.includes("api.finmindtrade.com")) return new Response(JSON.stringify({ status: 200, data: [] }));
     return new Response("not found", { status: 404 });
   };
@@ -67,7 +71,7 @@ async function run(mod, { path, headers = {}, env: envOver = {}, method = "GET" 
   console.log = (...a) => logs.push(a.join(" "));
   console.error = (...a) => logs.push(a.join(" "));
   const kv = mockKV();
-  const env = { DATA_BASE, FINMIND_TOKEN: "fm-x", GH_DISPATCH_TOKEN: "gh-x", ALERT_WEBHOOK: "https://hooks.example/w",
+  const env = { DATA_BASE, FINMIND_TOKEN: "fm-x", SNAP_MIN_ROWS: 1, GH_DISPATCH_TOKEN: "gh-x", ALERT_WEBHOOK: "https://hooks.example/w",
     FLOW_KV: kv, ADMIN_KEY: KEY, ...envOver };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const waits = [];
@@ -101,7 +105,9 @@ const sortJ = (a) => JSON.stringify([...a].sort());
 // ---- 副作用路由 × 五種情況 ----
 const SIDE = [
   { path: "/alerts/test",                  what: "送告警",        hit: (r) => r.calls.some((u) => u.includes("hooks.example")) },
-  { path: "/snap",                         what: "打 FinMind／寫 frame", hit: (r) => r.calls.some((u) => u.includes("api.finmindtrade.com")) },
+  // /snap 不帶 force：台北 13:35 後 storeFrame 在抓快照之前就回 skipped（2026-12-17 起，省分批額度），
+  // 所以依測試執行當下時間，副作用可能是「打了 FinMind」或「通過守門後回 skipped」——兩者都證明有進到主體。
+  { path: "/snap",                         what: "打 FinMind／寫 frame（或盤後 skipped）", hit: (r) => r.calls.some((u) => u.includes("api.finmindtrade.com")) || (r.body && r.body.skipped === true) },
   { path: "/snap?force=1",                 what: "打 FinMind／寫 frame", hit: (r) => r.calls.some((u) => u.includes("api.finmindtrade.com")) },
   { path: "/backup?name=daysummary&dry=0", what: "dispatch 補發", dryFalse: true },
   { path: "/backup?name=us&dry=0",         what: "dispatch 補發", dryFalse: true },
